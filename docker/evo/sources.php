@@ -118,11 +118,12 @@ function download(array $row, string $target): void
 function fetch(string $lock, string $template): void
 {
     $composer = json_decode((string) file_get_contents($template), true) ?: fail("bad template $template");
+    $out = rtrim((string) getenv('SOURCES_ROOT'), '/'); // the image root; another folder for a dry run
     $repositories = [];
     $require = [];
     foreach (readLock($lock) as $row) {
         if ($row['name'] === 'evolution') {
-            download($row, '/evo');
+            download($row, "$out/evo");
             continue;
         }
         if ($row['source'] === 'packagist') {
@@ -130,10 +131,10 @@ function fetch(string $lock, string $template): void
             echo "packagist  {$row['name']} {$row['package']} {$row['version']}" . PHP_EOL;
             continue;
         }
-        download($row, "/packages/{$row['name']}");
+        download($row, "$out/packages/{$row['name']}");
         if ($row['version'] !== '-') {
             // A path package has no version of its own; dependants may need one (sCommerce: seiger/sgallery ^1.5).
-            $file = "/packages/{$row['name']}/composer.json";
+            $file = "$out/packages/{$row['name']}/composer.json";
             $json = json_decode((string) file_get_contents($file), true);
             $json['version'] = $row['version'];
             file_put_contents($file, json_encode($json, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
@@ -141,11 +142,11 @@ function fetch(string $lock, string $template): void
         $repositories[] = ['type' => 'path', 'url' => "../../../../../packages/{$row['name']}", 'options' => ['symlink' => false]];
         $require[$row['package']] = '*@dev';
     }
-    is_dir('/evo') || fail("$lock has no evolution row");
-    @mkdir('/packages', 0777, true);
+    is_dir("$out/evo") || fail("$lock has no evolution row");
+    @mkdir("$out/packages", 0777, true);
     $composer['repositories'] = array_merge($repositories, $composer['repositories'] ?? []);
     $composer['require'] = $require + ($composer['require'] ?? []);
-    file_put_contents('/composer.json', json_encode($composer, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL);
+    file_put_contents("$out/composer.json", json_encode($composer, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL);
 }
 
 /** Newest stable release on Packagist: [version, source commit], or null when the package is not there. */
