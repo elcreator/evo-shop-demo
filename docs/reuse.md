@@ -87,9 +87,27 @@ other package versions.
 
 ## Package versions
 
-The image takes Evolution CMS from `EVO_SRC` (an EVO 3.5.x tree with `core/composer.json`) and the
-elcreator packages, sGallery, sSeo and eMCP either from local working copies or from Packagist.
-sCommerce always comes from Packagist (`seiger/scommerce ^1.4.2`).
+`PACKAGES` in `.env` picks the sources (stage `sources-<PACKAGES>` of `docker/evo/Dockerfile`).
+
+### Pinned commits (`PACKAGES=github`, the default)
+
+`docker/evo/sources.lock` has one row per source: name, `github` or `packagist`, repository, ref,
+commit, Composer package and version. The build stage runs `docker/evo/sources.php fetch`: the
+`github` rows (and the Evolution CMS tree) are downloaded as GitHub tarballs of their commit and
+installed as path packages, the `packagist` rows are required at their exact version, on top of
+`docker/evo/composer.github.json`. `bin/demo.sh pin` rewrites the lock from the current heads
+(`sources.php pin`) and picks `packagist` whenever a release has the same code as the head, so
+only docs, tests or CI files differ.
+
+Private repositories are read with the BuildKit secret `github_token` (compose takes it from
+`GITHUB_TOKEN`, which `bin/demo.sh` fills from `gh auth token` when unset). The secret is only
+mounted into the RUN steps that download; it is never written to a layer.
+
+### Other modes
+
+With `local` or `packagist` the image takes Evolution CMS from `EVO_SRC` (an EVO 3.5.x tree with
+`core/composer.json`) and the elcreator packages, sGallery, sSeo and eMCP either from local working
+copies or from Packagist. sCommerce always comes from Packagist (`seiger/scommerce ^1.4.2`).
 
 ### Local working copies (`PACKAGES=local`)
 

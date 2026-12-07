@@ -438,14 +438,14 @@ function mockPay(string $session, bool $sepa): ?string
         in_array($r['status'], [200, 303], true) || fail("Checkout mock confirm: HTTP {$r['status']}");
         $back ??= $r['headers']['location'] ?? null;
     }
-    $back !== null || fail('Stripe Checkout sent the customer nowhere after paying');
-    say("  Stripe mock: paid, the customer returns to $back");
-    str_starts_with($back, publicUrl() . '/thank-you/?order=') || fail('Stripe Checkout does not return to the storefront thank-you page');
     $stored = http('GET', checkoutMock() . "/sessions/$session")['json'] ?? [];
     foreach ((array) ($stored['log'] ?? []) as $hook) {
         say("  Stripe mock: signed {$hook['event']} -> aFina webhook HTTP {$hook['status']}");
         $hook['status'] === 200 || fail('the aFina webhook refused the event: ' . ($hook['response'] ?? ''));
     }
+    $back !== null || fail('Stripe Checkout sent the customer nowhere after paying');
+    say("  Stripe mock: paid, the customer returns to $back");
+    str_starts_with($back, publicUrl() . '/thank-you/?order=') || fail('Stripe Checkout does not return to the storefront thank-you page');
     return $back;
 }
 
@@ -1420,8 +1420,8 @@ function parseOrderOptions(array $args): array
     return [$spec, $wait];
 }
 
-/** Calls an MCP tool list with a token; returns the tool names. */
-function mcpTools(string $token): array
+/** An initialized MCP session on eMCP with a token: [url, headers], or ['error' => ...]. */
+function mcpSession(string $token): array
 {
     $url = 'http://' . (getenv('EVO_WEB_HOST') ?: 'evo') . '/mcp/content';
     $headers = ['Content-Type: application/json', 'Accept: application/json, text/event-stream', "Authorization: Bearer $token"];
@@ -1434,15 +1434,46 @@ function mcpTools(string $token): array
     if ($session) {
         $headers[] = "Mcp-Session-Id: $session";
     }
+    return [$url, $headers];
+}
+
+/** One JSON-RPC call in an MCP session; the answer may come as JSON or as a server-sent event. */
+function mcpRequest(array $mcp, string $method, array|stdClass $params, int $id): array
+{
+    $r = http('POST', $mcp[0], $mcp[1], json_encode(['jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => $params]));
+    return ($r['json'] ?? (preg_match('~data: (\{.*\})~', $r['body'], $m) ? json_decode($m[1], true) : null))
+        ?? ['error' => "$method HTTP {$r['status']} " . substr($r['body'], 0, 200)];
+}
+
+/** Calls an MCP tool; returns its JSON answer, or ['error' => ...]. */
+function mcpCall(string $token, string $tool, array $arguments): array
+{
+    $mcp = mcpSession($token);
+    if (isset($mcp['error'])) {
+        return $mcp;
+    }
+    $json = mcpRequest($mcp, 'tools/call', ['name' => $tool, 'arguments' => $arguments], 2);
+    $text = $json['result']['content'][0]['text'] ?? null;
+    if ($text === null || !empty($json['result']['isError'])) {
+        return ['error' => "$tool: " . substr(json_encode($json['error'] ?? $json['result'] ?? $json), 0, 300)];
+    }
+    return json_decode($text, true) ?? ['error' => "$tool: not JSON: " . substr($text, 0, 200)];
+}
+
+/** Calls an MCP tool list with a token; returns the tool names. */
+function mcpTools(string $token): array
+{
+    $mcp = mcpSession($token);
+    if (isset($mcp['error'])) {
+        return $mcp;
+    }
     // tools/list is paginated (Laravel MCP: 15 per page); follow nextCursor.
     $names = [];
     $cursor = null;
     for ($page = 2; $page < 50; $page++) {
-        $params = $cursor === null ? new stdClass() : ['cursor' => $cursor];
-        $list = http('POST', $url, $headers, json_encode(['jsonrpc' => '2.0', 'id' => $page, 'method' => 'tools/list', 'params' => $params]));
-        $json = $list['json'] ?? (preg_match('~data: (\{.*\})~', $list['body'], $m) ? json_decode($m[1], true) : null);
+        $json = mcpRequest($mcp, 'tools/list', $cursor === null ? new stdClass() : ['cursor' => $cursor], $page);
         if (!isset($json['result']['tools'])) {
-            return ['error' => "tools/list HTTP {$list['status']} " . substr($list['body'], 0, 200)];
+            return ['error' => 'tools/list: ' . substr(json_encode($json), 0, 200)];
         }
         array_push($names, ...array_map(static fn($t) => $t['name'], $json['result']['tools']));
         $cursor = $json['result']['nextCursor'] ?? null;
@@ -1465,6 +1496,24 @@ function inspectorCatalogue(): void
         chmod($file, 0644);
         say('MCP Inspector: servers evo-shop-manager and evo-shop-admin in its catalogue (' . $url . ')');
     }
+}
+
+/** The cart's Remove takes one towel colour out, not every colour of the towel (the stand's /shop/cart/remove-line). */
+function cartRemoveCheck(): void
+{
+    $shopper = new Shopper('cart-check');
+    $id = state()['evo']['products']['HOME-TOWEL']['id'];
+    foreach (['HOME-TOWEL-SAGE' => 2, 'HOME-TOWEL-SAND' => 3] as $sku => $quantity) {
+        $r = $shopper->json('/scommerce/add-to-cart', ['productId' => $id, 'optionId' => productOf($sku)[1], 'quantity' => $quantity, 'trigger' => 'buy']);
+        ($r['json']['success'] ?? false) || fail("cart check: add-to-cart $sku: HTTP {$r['status']} " . substr($r['body'], 0, 200));
+    }
+    $r = $shopper->json('/shop/cart/remove-line', ['product' => $id, 'option' => productOf('HOME-TOWEL-SAGE')[1]]);
+    ($r['json']['success'] ?? false) || fail("cart check: remove-line HTTP {$r['status']} " . substr($r['body'], 0, 200));
+    preg_match_all('~<small>(HOME-TOWEL-[A-Z]+)</small>~', $shopper->get('/cart/')['body'], $m);
+    $quantity = array_sum(array_map(static fn($i) => (int) $i['quantity'], $r['json']['miniCart']['items'] ?? []));
+    ($m[1] === ['HOME-TOWEL-SAND'] && $quantity === 3)
+        || fail('cart check: Remove on the sage towel line left ' . (implode(', ', $m[1]) ?: 'nothing') . " (quantity $quantity) instead of the 3 sand towels");
+    say('Cart: Remove on the sage towel line keeps the 3 sand towels in the cart');
 }
 
 if ($action === 'step') {
@@ -1506,6 +1555,7 @@ switch ($action) {
         step('tokens');
         inspectorCatalogue();
         step('extras');
+        cartRemoveCheck();
         $ok = true;
         foreach (SEED_ORDERS as $key => $spec) {
             say();
@@ -1547,6 +1597,46 @@ switch ($action) {
             $ok = !isset($tools['error']) && $afina !== [] && $ok;
         }
         $ok || fail('a check failed; see above');
+        exit(0);
+
+    case 'e2e':
+        // A fresh order, every hop asserted: storefront checkout, card on the Stripe mock, signed webhook,
+        // sCommerce ledger, Dolibarr export, gift card code mailed to Mailpit, the MCP tools.
+        $email = CUSTOMERS['jana']['email'];
+        $before = mailedCodes($email);
+        say('== End-to-end: a fresh order of a mug and a 25 EUR gift card, by card');
+        $number = storefrontOrder(['customer' => 'jana', 'delivery' => 'courier', 'method' => 'card',
+            'items' => [['HOME-MUG', 1], ['GIFT-25', 1]]], true, nextKey());
+        $i = settle($number) ?? inspect($number);
+        $exported = report($i);
+        $doli = $i['dolibarr_order_id'] !== null ? (dolibarr('GET', 'orders/' . $i['dolibarr_order_id'])['json'] ?? []) : [];
+        $mailed = waitFor(static function () use ($email, $before) {
+            deliverNow();
+            return array_diff_key(mailedCodes($email), $before) ?: null;
+        }, 60) ?? [];
+        $tools = [];
+        foreach (['manager', 'admin'] as $who) {
+            $tools[$who] = mcpTools(state()['mcp'][$who]['token']);
+        }
+        $mcpOrder = mcpCall(state()['mcp']['admin']['token'], 'adolibarr.order', ['order' => (string) $i['id']]);
+        $checks = [
+            'paid by card on the Stripe mock, webhook accepted' => in_array('card', array_column($i['afina'], 'method'), true),
+            "sCommerce ledger: captured {$i['captured']} of {$i['total']} EUR" => $i['ledger'] !== [] && (float) $i['outstanding'] <= 0
+                && (float) $i['captured'] === (float) $i['total'],
+            'Dolibarr: validated sales order ' . ($doli['ref'] ?? '-') => $exported && (int) ($doli['statut'] ?? 0) >= 1,
+            "aVoucher: {$i['giftcards']} gift card issued" => $i['giftcards'] >= 1,
+            'Mailpit: new gift card code mailed to ' . $email . ' (' . implode(', ', array_map(static fn($c) => preg_replace('~-[A-Z0-9]{4}-[A-Z0-9]{4}-~', '-****-****-', $c), array_keys($mailed))) . ')' => $mailed !== [],
+            'eMCP: tools/list for both tokens (afina, adolibarr, avoucher)' => array_reduce($tools, static fn($ok, $names) => $ok && !isset($names['error'])
+                && array_filter($names, static fn($t) => str_starts_with($t, 'afina.')) && array_filter($names, static fn($t) => str_starts_with($t, 'adolibarr.'))
+                && array_filter($names, static fn($t) => str_starts_with($t, 'avoucher.')), true),
+            'eMCP: adolibarr.order says ' . ($mcpOrder['state'] ?? json_encode($mcpOrder)) => ($mcpOrder['state'] ?? '') === 'exported',
+        ];
+        say();
+        say("== End-to-end result for {$i['number']}");
+        foreach ($checks as $what => $ok) {
+            say(($ok ? '  ok    ' : '  FAIL  ') . $what);
+        }
+        in_array(false, $checks, true) && fail('the end-to-end check failed; see above');
         exit(0);
 
     case 'order':
@@ -1626,4 +1716,4 @@ switch ($action) {
         exit(0);
 }
 
-fail('usage: seed.php seed|verify|order|pay|replay|status|map|unmap|tokens|seed-nosc|verify-nosc');
+fail('usage: seed.php seed|verify|e2e|order|pay|replay|status|map|unmap|tokens|seed-nosc|verify-nosc');

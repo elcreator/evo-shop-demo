@@ -6,19 +6,23 @@
 #   bin/demo.sh up-nosc   plus the same shop without sCommerce (profile nosc)
 #
 # Use bin/demo.sh rather than `docker compose` directly: it generates the per-stand secrets
-# into secrets/ (gitignored) and picks the package build contexts from .env.
+# into secrets/ (gitignored), picks the package sources from .env (PACKAGES=github by default:
+# docker/evo/sources.lock) and hands a GitHub token to the build as the secret github_token.
+# Image names follow the compose project (DEMO_IMAGE_PREFIX), so a second stand never retags
+# the images of the first.
 name: evo-shop-demo
 
 x-evo: &evo
-  image: evo-shop-demo-evo:dev
+  image: ${DEMO_IMAGE_PREFIX:-evo-shop-demo}-evo:${DEMO_IMAGE_TAG:-dev}
   build: &evo-build
     context: .
     dockerfile: docker/evo/Dockerfile
     args:
-      PACKAGES: ${PACKAGES:-local}
+      PACKAGES: ${PACKAGES:-github}
       PACKAGE_VERSIONS: ${PACKAGE_VERSIONS:-}
+    secrets: [github_token]
     additional_contexts:
-      evo: ${EVO_SRC:-../evolution}
+      evo: ${EVO_SRC:-docker/evo/no-package}
       afina: ${AFINA_SRC:-docker/evo/no-package}
       afinastripe: ${AFINASTRIPE_SRC:-docker/evo/no-package}
       adolibarr: ${ADOLIBARR_SRC:-docker/evo/no-package}
@@ -88,7 +92,7 @@ services:
 
   # Local Stripe Checkout mock: API proxy to stripe-mock plus the hosted pay page (:8624).
   stripe-checkout:
-    image: evo-shop-demo-stripe-checkout:dev
+    image: ${DEMO_IMAGE_PREFIX:-evo-shop-demo}-stripe-checkout:${DEMO_IMAGE_TAG:-dev}
     build:
       context: docker/stripe-checkout
     environment:
@@ -229,7 +233,7 @@ services:
   # ---- MCP Inspector (official web UI) as the AI client of eMCP (:8626). It shares the evo
   # container's network namespace, so the server URL is the shop's own http://localhost:8621.
   inspector:
-    image: evo-shop-demo-inspector:dev
+    image: ${DEMO_IMAGE_PREFIX:-evo-shop-demo}-inspector:${DEMO_IMAGE_TAG:-dev}
     build:
       context: docker/inspector
     network_mode: "service:evo"
@@ -259,11 +263,11 @@ services:
 
   evo-nosc:
     <<: *evo
-    image: evo-shop-demo-evo-nosc:dev
+    image: ${DEMO_IMAGE_PREFIX:-evo-shop-demo}-evo-nosc:${DEMO_IMAGE_TAG:-dev}
     build:
       <<: *evo-build
       args:
-        PACKAGES: ${PACKAGES:-local}
+        PACKAGES: ${PACKAGES:-github}
         PACKAGE_VERSIONS: ${PACKAGE_VERSIONS:-}
         WITH_SCOMMERCE: "0"
     environment: &evo-nosc-env
@@ -290,11 +294,11 @@ services:
 
   evo-nosc-worker:
     <<: *evo
-    image: evo-shop-demo-evo-nosc:dev
+    image: ${DEMO_IMAGE_PREFIX:-evo-shop-demo}-evo-nosc:${DEMO_IMAGE_TAG:-dev}
     build:
       <<: *evo-build
       args:
-        PACKAGES: ${PACKAGES:-local}
+        PACKAGES: ${PACKAGES:-github}
         PACKAGE_VERSIONS: ${PACKAGE_VERSIONS:-}
         WITH_SCOMMERCE: "0"
     environment:
@@ -312,11 +316,11 @@ services:
 
   evo-nosc-seed:
     <<: *evo
-    image: evo-shop-demo-evo-nosc:dev
+    image: ${DEMO_IMAGE_PREFIX:-evo-shop-demo}-evo-nosc:${DEMO_IMAGE_TAG:-dev}
     build:
       <<: *evo-build
       args:
-        PACKAGES: ${PACKAGES:-local}
+        PACKAGES: ${PACKAGES:-github}
         PACKAGE_VERSIONS: ${PACKAGE_VERSIONS:-}
         WITH_SCOMMERCE: "0"
     environment:
@@ -338,6 +342,9 @@ services:
     profiles: [nosc-tools]
 
 secrets:
+  # Build only: read access to the private package repositories (bin/demo.sh: GITHUB_TOKEN or gh).
+  github_token:
+    environment: GITHUB_TOKEN
   evo_db_password:
     file: ./secrets/evo_db_password
   evo_db_root_password:
