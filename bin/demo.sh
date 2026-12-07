@@ -79,7 +79,7 @@ case "$PACKAGES" in
         for pair in sGallery:SGALLERY_SRC sSeo:SSEO_SRC; do
             var="${pair#*:}"
             src="${!var:-}"
-            tag="$(cd "$root" && git -C "${src:-.}" describe --tags --abbrev=0 2>/dev/null || true)" # relative: MSYS_NO_PATHCONV
+            tag="$( (cd "$root" && git -C "${src:-.}" describe --tags --abbrev=0) 2>/dev/null || true)" # relative: MSYS_NO_PATHCONV
             if [[ "$tag" =~ ^v?([0-9]+)\.([0-9]+) ]]; then versions+="${pair%%:*}=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.x-dev "; fi
         done
         export PACKAGE_VERSIONS="${versions% }"
@@ -144,7 +144,7 @@ check_disk() { # the first build needs room for the images; later runs only a li
     local need=6 free dir
     [ -n "$("$docker" image ls -q "$DEMO_IMAGE_PREFIX-evo:$DEMO_IMAGE_TAG" 2>/dev/null)" ] && need=1
     for dir in "$root" "$("$docker" info --format '{{.DockerRootDir}}' 2>/dev/null || true)"; do
-        [ -n "$dir" ] && [ -d "$dir" ] || continue
+        if [ -z "$dir" ] || [ ! -d "$dir" ]; then continue; fi
         free="$(df -Pk "$dir" 2>/dev/null | awk 'NR==2 {print int($4 / 1048576)}')"
         [ -n "$free" ] || continue
         [ "$free" -ge "$need" ] || die "only $free GB free on the disk of $dir; the stand needs about $need GB more."
@@ -172,8 +172,8 @@ github_token() { # GITHUB_TOKEN, else the token of a signed-in gh; only ever pas
 }
 
 check_sources() { # every GitHub row of sources.lock is readable, before a long build fails on one
-    local name source repo ref commit rest code denied=""
-    while read -r name source repo ref commit rest; do
+    local source repo commit code denied=""
+    while read -r _ source repo _ commit _; do
         [ "$source" = github ] || continue
         if [ -n "$GITHUB_TOKEN" ]; then
             code="$(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | curl -s -o /dev/null -w '%{http_code}' -m 30 -H @- \
@@ -216,7 +216,8 @@ check_url() { # $1 label, $2 URL, $3 text the page must contain, or "HTTP <code>
 }
 
 verify_urls() {
-    local shop="http://localhost:$(port DEMO_SHOP_PORT 8621)" product
+    local shop product
+    shop="http://localhost:$(port DEMO_SHOP_PORT 8621)"
     url_failures=0
     product="$(curl -sS -m 30 "$shop/kitchen/" | grep -o 'href="[^"]*home-mug/*"' | head -n1 | cut -d'"' -f2 || true)"
     echo "== Stand URLs"
@@ -250,7 +251,8 @@ verify_urls() {
 }
 
 verify_manager_module() { # aFina's manager module, as the Shop manager sees it
-    local shop="http://localhost:$(port DEMO_SHOP_PORT 8621)" jar page
+    local shop jar page
+    shop="http://localhost:$(port DEMO_SHOP_PORT 8621)"
     # A relative path: curl may be a native Windows build, which MSYS paths such as /tmp do not reach.
     mkdir -p "$root/tmp" && cd "$root" && jar="tmp/manager-cookies-$project.txt"
     curl -sS -m 30 -c "$jar" -b "$jar" "$shop/manager/" >/dev/null
@@ -293,7 +295,8 @@ verify() {
 }
 
 credentials() {
-    local shop="http://localhost:$(port DEMO_SHOP_PORT 8621)"
+    local shop
+    shop="http://localhost:$(port DEMO_SHOP_PORT 8621)"
     echo "Storefront     $shop/"
     echo "  customer     jana.test@example.test / $(cat "$secrets/jana_password")   (trusted test customer: test orders)"
     echo "EVO manager    $shop/manager/"
