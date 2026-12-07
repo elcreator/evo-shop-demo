@@ -1,0 +1,95 @@
+# The stand from an empty clone, the way a newcomer runs it: bin/demo.sh up (PACKAGES=github), verify,
+# then a fresh order end to end. Plus a fast job for the script, the compose file, the docs' links and
+# the stand's unit tests.
+name: stand
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stand-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: script, compose, links, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck bin/demo.sh
+        run: shellcheck bin/demo.sh
+      - name: docker compose config
+        run: |
+          cp .env.example .env
+          docker compose -f compose.yaml config --quiet
+          docker compose -f compose.yaml --profile nosc --profile tools --profile nosc-tools config --quiet
+      - name: README and docs link to files that exist
+        run: .github/scripts/check-links.sh README.md docs
+      - name: sources.lock is well-formed
+        run: |
+          awk '!/^#/ && NF && $1 != "name" {
+                 if (NF != 7 || ($2 != "github" && $2 != "packagist") || $5 !~ /^[0-9a-f]{40}$/) { print "bad row: " $0; bad = 1 }
+               } END { exit bad }' docker/evo/sources.lock
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: curl
+          tools: phpunit:11
+      - name: Checkout mock resends an undelivered webhook
+        run: php docker/stripe-checkout/tests/webhook-retry-test.php
+      - name: stand package unit tests
+        run: phpunit -c docker/evo/demo-package/phpunit.xml
+
+  stand:
+    name: bin/demo.sh up, verify, end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      GITHUB_TOKEN: ${{ secrets.DEMO_REPO_TOKEN }}
+    steps:
+      - name: Token for the private package repositories
+        id: token
+        run: |
+          if [ -z "$GITHUB_TOKEN" ]; then
+            msg="Skipped: the repository secret DEMO_REPO_TOKEN is not set (or not available to this run, e.g. a pull request from a fork). It needs read access (Contents: read) to elcreator/aFina, aFinaStripe, aDolibarr and aVoucher while they are private."
+            echo "::warning title=stand skipped::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.ok == 'true'
+      - name: bin/demo.sh up
+        if: steps.token.outputs.ok == 'true'
+        run: |
+          start=$(date +%s)
+          bin/demo.sh up
+          echo "Stand up in $(( ($(date +%s) - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+      - name: bin/demo.sh verify
+        if: steps.token.outputs.ok == 'true'
+        run: bin/demo.sh verify
+      - name: bin/demo.sh e2e (a fresh order end to end)
+        if: steps.token.outputs.ok == 'true'
+        run: bin/demo.sh e2e
+      - name: Collect logs
+        if: failure() && steps.token.outputs.ok == 'true'
+        run: |
+          mkdir -p stand-logs
+          bin/demo.sh compose ps -a > stand-logs/ps.txt 2>&1 || true
+          bin/demo.sh compose logs --no-color --timestamps > stand-logs/compose.log 2>&1 || true
+          bin/demo.sh verify > stand-logs/verify.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.token.outputs.ok == 'true'
+        with:
+          name: stand-logs
+          path: stand-logs/
+          retention-days: 7
