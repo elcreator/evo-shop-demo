@@ -76,10 +76,11 @@ public_url="${EVO_PUBLIC_URL:-http://localhost:8621}"
 cat > "$settings/aFina.php" <<PHP
 <?php
 // Written by the demo entrypoint. Demo only: short retries, so the failure scenarios settle in
-// seconds instead of minutes, and enough attempts that a stopped Dolibarr does not bury them.
-// Stripe Checkout returns the customer to the storefront's thank-you page, or on cancel to the
-// order's pay page; the site URL is the published one (the CMS site_url is the container's).
-return ['delivery' => ['backoff_base_seconds' => 5, 'backoff_max_seconds' => 60, 'max_attempts' => 30],
+// seconds instead of minutes, and a paused consumer (Dolibarr down) probes every minute instead of
+// every 5. Stripe Checkout returns the customer to the storefront's thank-you page, or on cancel to
+// the order's pay page; the site URL is the published one (the CMS site_url is the container's).
+return ['delivery' => ['backoff_base_seconds' => 5, 'backoff_max_seconds' => 60, 'max_attempts' => 30,
+        'pause' => ['probe_minutes' => 1]],
     'scommerce' => ['enabled' => true, 'site_url' => '$public_url/',
         'return_urls' => ['success' => '/thank-you/?order={identifier}', 'cancel' => '/pay/?order={identifier}']]];
 PHP

@@ -1015,13 +1015,19 @@ function stepInspect(string $ref): void
             ->map(static fn($p) => "{$p->provider} {$p->status} " . money($p->amount))->all(),
     ];
     $payments = $db->table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $order->id)->orderBy('id')->get();
-    $out['afina'] = $payments->map(static fn($p) => ['uuid' => $p->uuid, 'status' => $p->status, 'method' => $p->method_code ?? '',
+    $out['afina'] = $payments->map(static fn($p) => ['uuid' => $p->uuid, 'status' => $p->status, 'stage' => $p->status === 'pending' ? ($p->pending_stage ?? null) : null,
+        'method' => $p->method_code ?? '',
         'remote' => $p->remote_payment_id, 'amount' => money(($p->amount_minor ?? 0) / 100), 'environment' => $p->environment])->all();
     $captured = $db->table('afina_events')->where('event_type', 'PaymentCaptured')
         ->whereIn('source_entity_id', $payments->pluck('uuid')->all() ?: [''])->pluck('event_id')->all();
     $out['captured_events'] = $captured;
     $out['deliveries'] = $db->table('afina_deliveries')->whereIn('event_id', $captured ?: [''])
         ->get(['consumer_id', 'status', 'attempts', 'next_at', 'last_error'])->map(static fn($r) => (array) $r)->all();
+    // Consumers aFina paused because their service is down (aFina K26), with the next probe.
+    $out['paused'] = $db->getSchemaBuilder()->hasTable('afina_consumer_pauses')
+        ? $db->table('afina_consumer_pauses')->whereIn('consumer_id', array_column($out['deliveries'], 'consumer_id') ?: [''])->whereNotNull('paused_at')
+            ->get(['consumer_id', 'reason', 'paused_at', 'probe_at'])->map(static fn($r) => (array) $r)->all()
+        : [];
     $out['dolibarr_order_id'] = $db->table('afina_external_refs')->where('provider', 'dolibarr')->where('entity_type', 'sales_order')
         ->where('local_id', (string) $order->id)->where('environment', $out['environment'])->value('external_id');
     $out['giftcards'] = $db->getSchemaBuilder()->hasTable('avoucher_gift_cards')
@@ -1119,11 +1125,14 @@ function settle(string $ref, int $seconds = 120): ?array
         if ($i === null || $i['deliveries'] === []) {
             return null;
         }
+        // A paused consumer (its service is down) waits for its next probe: settled for now.
+        $paused = array_column($i['paused'] ?? [], 'consumer_id');
         foreach ($i['deliveries'] as $row) {
             if (str_starts_with($row['consumer_id'], 'adolibarr/') && $row['status'] === 'succeeded' && $i['dolibarr_order_id'] === null) {
                 return null; // the reference is written in the same run; read again
             }
-            if (in_array($row['status'], ['queued', 'running'], true) || ($row['status'] === 'retry' && (int) $row['attempts'] === 0)) {
+            if (in_array($row['status'], ['queued', 'running'], true)
+                || ($row['status'] === 'retry' && (int) $row['attempts'] === 0 && !in_array($row['consumer_id'], $paused, true))) {
                 return null;
             }
             // aDolibarr ran before the sCommerce ledger consumer recorded the capture: it retries in seconds.
@@ -1146,7 +1155,7 @@ function report(array $i): bool
         say("  checkout   payment method {$i['payment_method']}: {$i['payment_message']}" . ($i['payment_code'] !== '' ? " ({$i['payment_code']})" : ''));
     }
     foreach ($i['afina'] as $p) {
-        say("  aFina      payment {$p['uuid']} {$p['method']} {$p['status']} {$p['amount']} EUR" . '');
+        say("  aFina      payment {$p['uuid']} {$p['method']} {$p['status']}" . ($p['stage'] ? " ({$p['stage']})" : '') . " {$p['amount']} EUR");
     }
     say('  ledger     ' . ($i['ledger'] ? implode('; ', $i['ledger']) : 'no payments') . "; captured {$i['captured']}, outstanding {$i['outstanding']} EUR");
     if ($i['giftcards'] > 0) {
@@ -1156,6 +1165,9 @@ function report(array $i): bool
         $error = $d['last_error'] ? ' - ' . preg_replace('/\s+/', ' ', substr((string) $d['last_error'], 0, 220)) : '';
         $next = $d['status'] === 'retry' && $d['next_at'] ? " (next attempt {$d['next_at']} UTC)" : '';
         say(sprintf('  delivery   %-32s %s after %d attempt(s)%s%s', $d['consumer_id'], $d['status'], $d['attempts'], $next, $error));
+    }
+    foreach ($i['paused'] ?? [] as $p) {
+        say("  paused     {$p['consumer_id']} since {$p['paused_at']} UTC ({$p['reason']}), next probe {$p['probe_at']} UTC");
     }
     if ($i['dolibarr_order_id'] === null) {
         say('  Dolibarr   no sales order');
@@ -1244,7 +1256,7 @@ function storefrontOrder(array $spec, bool $wait = true, ?string $key = null): ?
         $data['delivery'] = ['method' => $spec['delivery']];
         if ($spec['delivery'] === 'courier') {
             // As the storefront's checkout script: the courier delivers to the customer's address.
-            $data['delivery'] += ['address' => $c['street'], 'city' => $c['city'], 'zip' => $c['zip'], 'country' => 'SK'];
+            $data['delivery'] += ['courier' => ['street' => $c['street'], 'city' => $c['city']], 'zip' => $c['zip'], 'country' => 'SK'];
         }
     }
     $r = $shopper->json('/scommerce/set-order-data', $data);

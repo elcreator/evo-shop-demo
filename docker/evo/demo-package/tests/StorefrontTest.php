@@ -37,7 +37,7 @@ final class StorefrontTest extends TestCase
 
     public function testDeliveryAddressFields(): void
     {
-        self::assertSame(['address', 'city', 'zip', 'country'], Storefront::DELIVERY_ADDRESS);
+        self::assertSame(['zip', 'country'], Storefront::DELIVERY_ADDRESS);
     }
 
     public function testMoney(): void
