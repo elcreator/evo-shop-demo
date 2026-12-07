@@ -218,7 +218,7 @@ final class Storefront
             'discount' => is_array($promo) && isset($promo['total']) ? $this->money((float) $promo['total'] / (($promo['minor'] ?? false) ? 100 : 1)) : null,
             'test' => ($order->meta['integration']['environment'] ?? 'live') === 'test',
             'paymentMessage' => (string) ($order->payment_info['message'] ?? ''),
-            // A SEPA debit the bank has not confirmed yet: no "pay with another method" meanwhile.
+            // An open SEPA payment: aFina keeps it pending both before and after the mandate is submitted.
             'pending' => DB::table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $order->id)
                 ->where('method_code', 'sepa_debit')->where('status', 'pending')->exists(),
             'paymentCode' => (string) ($order->payment_info['error_code'] ?? ''),

@@ -93,10 +93,10 @@ with a gift card.
 
    ```
      storefront: promo NOPE10 -> HTTP 422 This promo code cannot be used. Check the code and try again later.
+   FAILED: the promo code was not accepted
    ```
 
-   The checkout refuses the code, and the command stops there with
-   `the promo code was not accepted`; no order is placed. On the storefront, aVoucher's promo code
+   The checkout refuses the code, and the command stops there (exit code 1); no order is placed. On the storefront, aVoucher's promo code
    field shows the refusal and the customer can still place the order without a discount.
 
 ## Why it holds

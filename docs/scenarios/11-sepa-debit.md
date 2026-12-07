@@ -88,7 +88,8 @@ so you decide when the bank confirms.
 
    ```
    Thank you, your order is placed
-   Order HOME-1xxx. The payment is being confirmed by your bank; this page shows it as paid once it is.
+   Order HOME-1xxx. If you submitted the SEPA Direct Debit, your bank is confirming it and this page shows the order as paid once it has; pay with another method only if you did not.
+   Pay 33.80 € with another method
    Order HOME-1xxx TEST
    Awaiting payment
    ```
@@ -143,6 +144,8 @@ so you decide when the bank confirms.
 
 ## Note
 
-While the debit is processing, the shop's ledger has no payment yet. The thank-you page reads
-the pending aFina payment instead, says the bank is confirming it, and offers no other payment
-method meanwhile, so the customer cannot pay twice.
+While the debit is processing, the shop's ledger has no payment yet. aFina's payment is
+`pending` from the moment the Checkout Session opens, before and after the customer submits the
+mandate, so the stand cannot tell a submitted debit from an abandoned page. The thank-you page
+therefore says both: a submitted debit is being confirmed, and the link to pay with another
+method is only for a customer who did not submit it.

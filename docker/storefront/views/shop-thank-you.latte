@@ -9,12 +9,12 @@
 {else}
 <header class="pagehead">
     <h1>{if $order['paid']}Thank you, your order is paid{else}Thank you, your order is placed{/if}</h1>
-    <p class="lead">Order {$order['number']}.{if $order['pending']} The payment is being confirmed by your bank; this page shows it as paid once it is.{/if}</p>
+    <p class="lead">Order {$order['number']}.{if $order['pending']} If you submitted the SEPA Direct Debit, your bank is confirming it and this page shows the order as paid once it has; pay with another method only if you did not.{/if}</p>
 </header>
 {if !$order['paid'] && $order['paymentMessage']}
     <p class="notice notice--warn" data-payment-message>The payment could not be started: {$order['paymentMessage']}{if $order['paymentCode']} ({$order['paymentCode']}){/if}</p>
 {/if}
-{if !$order['paid'] && !$order['pending'] && $order['outstanding'] > 0}
+{if !$order['paid'] && $order['outstanding'] > 0}
     <p><a class="button button--ghost" href="{$shop->url('pay')}?order={$order['identifier']}">Pay {$order['outstandingText']} with another method</a></p>
 {/if}
 {* Gift card codes of this order (aVoucher): issued once the payment is captured; uncached, personal. *}
