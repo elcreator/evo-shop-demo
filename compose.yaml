@@ -316,7 +316,7 @@ services:
     environment:
       <<: [*evo-nosc-env, *evo-seed-env]
       EVO_WEB_HOST: evo-nosc
-    secrets: [evo_db_password, evo_admin_password, afina_secret, dolibarr_admin_password, stripe_secret_key, stripe_webhook_secret]
+    secrets: [evo_db_password, evo_admin_password, afina_secret, dolibarr_admin_password, dolibarr_db_password, stripe_secret_key, stripe_webhook_secret]
     volumes:
       - evo-nosc-custom:/var/www/html/core/custom
       - evo-nosc-assets:/var/www/html/assets
