@@ -85,6 +85,10 @@ URLs.
      `warehouse` and `voucher_product`. Each row has **Save mapping** (with *New service value*
      and *Reason*) and **Delete** (*Deliveries that need this mapping will fail until it is
      added again.*).
+   - Every save is checked with Dolibarr first (aDolibarr implements aFina's mapping value
+     check). A value Dolibarr does not have, or a ref or code typed instead of the numeric id, is
+     not saved: the page says *Please check the form.* and names the id to use
+     ([scenario 4](04-unmapped-product.md)).
 
 7. **Payments.** *Payments as aFina recorded them, with the provider facts behind each one.
    Customer data is not shown.* Filters: order and status. Each payment shows:

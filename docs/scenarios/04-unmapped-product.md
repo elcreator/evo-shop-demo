@@ -45,8 +45,25 @@ stores the vase as `VASE-STONE`, and the seed saves no mapping for it, so nothin
    product_sku   HOME-VASE    UNMAPPED_PRODUCT   1
    ```
 
-   The row has a *Service value* field, a *Reason* field and a **Save mapping** button. An AI
-   agent sees the same list with the MCP tool `adolibarr.unmapped`
+   The row has a *Service value* field, a *Reason* field and a **Save mapping** button. The
+   Service value of a `product_sku` mapping is the **numeric Dolibarr product id**, not the
+   product's ref. aDolibarr checks the value with Dolibarr before aFina saves it: the id must
+   exist, and a ref is refused with the matching id as the suggestion. Type `VASE-STONE` with any
+   reason and press **Save mapping**. Nothing is saved, and the page says:
+
+   ```
+   Please check the form. Enter the numeric Dolibarr id, not the ref or code: product 8 has the ref or code VASE-STONE.
+   ```
+
+   On a freshly seeded stand the vase is product `8`. `bin/demo.sh map` (step 3) prints the id
+   as `#<n>`. Typing that id and pressing **Save mapping** saves it. The page says *Mapping saved.
+   Deliveries queued again: 0.* because the delivery is still in `retry` and its next attempt
+   picks the mapping up; on the walk the order was exported within a minute (step 4). The row
+   then says *Mapped now; retry the deliveries if they did not restart.* To walk
+   step 3 with the command instead, skip the form or delete the mapping again with
+   `bin/demo.sh unmap HOME-VASE`.
+
+   An AI agent sees the same list with the MCP tool `adolibarr.unmapped`
    ([scenario 13](13-mcp-agents.md)):
 
    ```
@@ -58,7 +75,7 @@ stores the vase as `VASE-STONE`, and the seed saves no mapping for it, so nothin
    `UNMAPPED_PRODUCT` error. Dolibarr has no order for it.
 
 3. **Save the mapping.** The command saves it through aFina's `MappingRepository`. It looks up
-   the Dolibarr product id by its ref:
+   the Dolibarr product id by its ref, so it stores the id, as the form does:
 
    ```bash
    bin/demo.sh map HOME-VASE VASE-STONE
@@ -112,5 +129,11 @@ stores the vase as `VASE-STONE`, and the seed saves no mapping for it, so nothin
   deliveries that failed on it*).
 - The other missing-mapping codes work the same way, each naming its mapping. Examples are
   `UNMAPPED_PAYMENT_METHOD` and `UNMAPPED_SHIPPING_METHOD`.
+- Every save is checked with Dolibarr first: in the manager form, with `afina.mapping.save` and
+  with `adolibarr.mapping.save`. Product, voucher product and warehouse values must be ids that
+  exist in Dolibarr; payment and shipping method values must be ids from Dolibarr's dictionaries.
+  A ref or dictionary code is refused and the matching id is suggested (`suggested_value` over
+  MCP). Tax values are checked for shape only. If Dolibarr cannot be asked (down, key or rights
+  refused), nothing is saved either (`afina.mapping_unchecked`).
 - `adolibarr.status` (MCP) reports the export setting `"unmapped_line": "fail"`. That is why
   the line is not exported as free text.

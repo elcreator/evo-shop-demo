@@ -22,12 +22,12 @@ numbered steps, the command or click for each, and the output you should see.
 | aFina | integration kernel: connections, mappings, payments, the event outbox and deliveries; offers the Stripe methods to sCommerce; the **aFina** manager module (Modules > aFina) |
 | aFinaStripe | Stripe Checkout provider for aFina: card and SEPA Direct Debit (asynchronous), against the local Checkout mock |
 | aVoucher | gift cards (`GIFT-25`, `GIFT-50`): codes mailed after payment, redeemed at checkout as a payment, partial use; promo code `HOME10` |
-| aDolibarr | exports fully paid orders to Dolibarr as validated sales orders (lines, VAT, shipping, discount, gift card liability, payment type) |
+| aDolibarr | exports fully paid orders to Dolibarr as validated sales orders (lines, VAT, shipping, discount, gift card liability, payment type), cancels them when the shop order is cancelled and refunded, and checks mapping values with Dolibarr before they are saved |
 | eMCP | MCP endpoint `/mcp/content` for AI agents, with the tools of aFina, aDolibarr, aVoucher, aIMage, aMount and aDataForSeo |
 | aIMage | AI image jobs, against a **local mock** gateway (no ai.artur.work account on a local stand) |
 | aDataForSeo | SEO research in DataForSEO's **demo mode** (invented answers, nothing leaves the stand) |
 | aMount | copies product photos to S3 (S3Mock) |
-| aEvoAST | code index of the site for agents (`php artisan ast:parse`, no embeddings on the stand) |
+| aEvoAST | code index of the site for agents (`php artisan ast:parse` and `ast:merge`, no embeddings on the stand; `ast:search` in the terminal) |
 | [Dolibarr](https://www.dolibarr.org/) 20, MariaDB | the ERP |
 
 Not on the stand: aPhalcon, aSync (the hosted sync service) and aFinaBuymeacoffee.
@@ -173,7 +173,7 @@ gets an answer from Dolibarr: see the scenarios.
 | Dolibarr | a warehouse with stock, the products by ref, services `SHIPPING`, `ADJUSTMENT`, `GIFT-ADVANCE` (gift card liability, 0 % VAT), payment type `GIFT` (Gift card) |
 | aFina | Stripe test and live connections (fake keys), Dolibarr test connection; mappings `payment_method` card -> CB, sepa_debit -> PRE, giftcard -> GIFT; `shipping_method` courier -> TRANS, pickup -> CATCH; `tax_rate` SK and `*` -> 20 %; `warehouse` default; `voucher_product` * -> GIFT-ADVANCE |
 | Orders | through the storefront, like a browser: `HOME-1001` card (Jana); `HOME-1002` candle + gift card 50, card, code mailed; `HOME-1003` blanket with `HOME10` and that gift card, the rest by card; `HOME-1004` SEPA; `HOME-1005` guest, refused (live) |
-| Extras | eMCP tokens and the Inspector catalogue; aMount S3 copy of the photos; aDataForSeo demo project; aEvoAST index of the stand's code |
+| Extras | eMCP tokens and the Inspector catalogue; aMount S3 copy of the photos; aDataForSeo demo project; aEvoAST index of the stand's code (parsed and merged into `core/storage/ast`, `AST_OUTPUT_PATH`) |
 
 ## Scenarios
 
@@ -192,6 +192,7 @@ gets an answer from Dolibarr: see the scenarios.
 | 11 | [SEPA Direct Debit (asynchronous)](docs/scenarios/11-sepa-debit.md) |
 | 12 | [The aFina manager module](docs/scenarios/12-afina-manager-module.md) |
 | 13 | [AI agents over MCP](docs/scenarios/13-mcp-agents.md) |
+| 14 | [Cancelled and refunded order: cancelled in Dolibarr](docs/scenarios/14-cancelled-refunded-order.md) |
 
 ## Mocks
 
