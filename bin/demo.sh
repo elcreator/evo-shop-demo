@@ -432,7 +432,7 @@ case "${1:-help}" in
         compose "$@"
         ;;
     help | -h | --help)
-        sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
         echo "Unknown command $1; see bin/demo.sh help" >&2
