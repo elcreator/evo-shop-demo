@@ -33,13 +33,15 @@ const VAT_RATE = 20; // one demo rate for every line; see docs/scenarios
 
 /**
  * The catalogue. `dolibarr` is the Dolibarr product ref; a SKU equal to its ref links by itself
- * (aDolibarr auto-link), DEMO-POSTER needs a product_sku mapping (scenario 4).
+ * (aDolibarr auto-link). DEMO-SOCKS has another ref there and the seed saves its product_sku
+ * mapping (`mapped`); DEMO-POSTER also has another ref but stays unmapped (scenario 4).
  * `virtual` products use sCommerce's Virtual type: not shipped, no inventory.
  */
 const CATALOGUE = [
     'DEMO-MUG' => ['title' => 'Ceramic mug Tatra', 'price' => '12.00', 'weight' => 0.35, 'dolibarr' => 'DEMO-MUG'],
     'DEMO-TEE' => ['title' => 'Organic cotton T-shirt', 'price' => '24.90', 'weight' => 0.20, 'dolibarr' => 'DEMO-TEE'],
     'DEMO-CAP' => ['title' => 'Baseball cap', 'price' => '18.50', 'weight' => 0.15, 'dolibarr' => 'DEMO-CAP'],
+    'DEMO-SOCKS' => ['title' => 'Merino wool socks', 'price' => '9.90', 'weight' => 0.10, 'dolibarr' => 'SOCKS-MERINO', 'mapped' => true],
     'DEMO-POSTER' => ['title' => 'Art poster A2', 'price' => '15.00', 'weight' => 0.30, 'dolibarr' => 'POSTER-A2'],
     'GIFT-25' => ['title' => 'Gift card 25 EUR', 'price' => '25.00', 'virtual' => true, 'dolibarr' => 'GIFT-25'],
     'GIFT-50' => ['title' => 'Gift card 50 EUR', 'price' => '50.00', 'virtual' => true, 'dolibarr' => 'GIFT-50'],
@@ -459,10 +461,16 @@ function stepConnections(): void
     putMapping('tax_rate', 'SK', VAT_RATE);
     putMapping('tax_rate', '*', VAT_RATE);
     putMapping('warehouse', 'default', state()['dolibarr']['warehouse_id']);
+    foreach (CATALOGUE as $sku => $item) {
+        if (!empty($item['mapped'])) {
+            putMapping('product_sku', $sku, state()['dolibarr']['products'][$item['dolibarr']]);
+        }
+    }
 
     say("aFina: Stripe connection {$stripe->id()} (test, webhook /afina/finance/webhooks/{$stripe->publicId()})");
     say("aFina: Dolibarr connection {$dolibarr->id()} (test); mappings payment_method card -> CB, shipping_method courier -> TRANS,"
-        . ' pickup -> CATCH, tax_rate SK/* -> ' . VAT_RATE . ' %, warehouse default; DEMO-POSTER left unmapped (scenario 4)');
+        . ' pickup -> CATCH, tax_rate SK/* -> ' . VAT_RATE . ' %, warehouse default, product_sku DEMO-SOCKS -> SOCKS-MERINO;'
+        . ' DEMO-POSTER left unmapped (scenario 4)');
 }
 
 /** Creates the order from a spec (JSON): ref, customer, delivery, items. */

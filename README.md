@@ -107,12 +107,12 @@ the docs give click paths instead of deep links.
 
 | | |
 |---|---|
-| Catalogue | `DEMO-MUG` Ceramic mug 12.00, `DEMO-TEE` Organic cotton T-shirt 24.90, `DEMO-CAP` Baseball cap 18.50, `DEMO-POSTER` Art poster A2 15.00 (physical, with weights); `GIFT-25` 25.00 and `GIFT-50` 50.00 (Virtual). Prices in EUR, VAT included. |
+| Catalogue | `DEMO-MUG` Ceramic mug 12.00, `DEMO-TEE` Organic cotton T-shirt 24.90, `DEMO-CAP` Baseball cap 18.50, `DEMO-SOCKS` Merino wool socks 9.90, `DEMO-POSTER` Art poster A2 15.00 (physical, with weights); `GIFT-25` 25.00 and `GIFT-50` 50.00 (Virtual). Prices in EUR, VAT included. |
 | Delivery | `courier` 3.90 EUR flat, `pickup` free (store pickup) |
 | Customers | registered `jana.test@example.test`; guest `peter.guest@example.test` |
-| Dolibarr | a warehouse with stock, the same products by ref (`DEMO-POSTER` is `POSTER-A2` there), services `GIFT-25`, `GIFT-50`, `SHIPPING`, `ADJUSTMENT` |
+| Dolibarr | a warehouse with stock, the same products by ref (`DEMO-SOCKS` is `SOCKS-MERINO` there, `DEMO-POSTER` is `POSTER-A2`), services `GIFT-25`, `GIFT-50`, `SHIPPING`, `ADJUSTMENT` |
 | aFina | a Stripe test connection (fake `sk_test_` key, `whsec_` secret) and a Dolibarr test connection (the Dolibarr admin's API key) |
-| Mappings | `payment_method` card -> CB; `shipping_method` courier -> TRANS, pickup -> CATCH; `tax_rate` SK and `*` -> 20 %; `warehouse` default. `DEMO-POSTER` is left unmapped for scenario 4. |
+| Mappings | `payment_method` card -> CB; `shipping_method` courier -> TRANS, pickup -> CATCH; `tax_rate` SK and `*` -> 20 %; `warehouse` default; `product_sku` DEMO-SOCKS -> SOCKS-MERINO. The other SKUs equal their Dolibarr refs and link by themselves; `DEMO-POSTER` is left unmapped for scenario 4. |
 | Orders | `DEMO-1001` physical, courier (Jana); `DEMO-1002` mixed: cap + gift card, courier (Jana); `DEMO-1003` gift card only, no delivery (guest) |
 
 Each order is paid with card 4242 through a stripe-mock Checkout Session and a signed

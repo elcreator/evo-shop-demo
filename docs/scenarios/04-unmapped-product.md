@@ -8,9 +8,12 @@ by itself once an operator saves that mapping.
 
 How products are matched: aDolibarr links an order line to a Dolibarr product by SKU. It uses,
 in this order, a `product_sku` mapping (SKU -> Dolibarr product id), a stored link of the shop
-product, and finally the Dolibarr product whose ref equals the SKU. The demo's
-`DEMO-POSTER` (Art poster A2) exists in Dolibarr under another ref, `POSTER-A2`, and the seed
-saves no mapping for it, so nothing matches.
+product, and finally the Dolibarr product whose ref equals the SKU. Most demo SKUs equal their
+Dolibarr refs. `DEMO-SOCKS` is stored in Dolibarr as `SOCKS-MERINO`, and the seed saves the
+mapping `product_sku` DEMO-SOCKS -> SOCKS-MERINO, so
+`bin/demo.sh order --items DEMO-SOCKS:2` exports at once with a `SOCKS-MERINO` line.
+`DEMO-POSTER` (Art poster A2) is stored as `POSTER-A2`, and the seed saves no mapping for it,
+so nothing matches.
 
 ## Steps
 
