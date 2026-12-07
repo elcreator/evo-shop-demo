@@ -100,7 +100,7 @@ installed as path packages, the `packagist` rows are required at their exact ver
 (`sources.php pin`) and picks `packagist` whenever a release has the same code as the head, so
 only docs, tests or CI files differ.
 
-Private repositories are read with the BuildKit secret `github_token` (compose takes it from
+A GitHub token, when there is one, reaches the build as the BuildKit secret `github_token` (compose takes it from
 `GITHUB_TOKEN`, which `bin/demo.sh` fills from `gh auth token` when unset). The secret is only
 mounted into the RUN steps that download; it is never written to a layer.
 

@@ -348,7 +348,7 @@ services:
     profiles: [nosc-tools]
 
 secrets:
-  # Build only: read access to the private package repositories (bin/demo.sh: GITHUB_TOKEN or gh).
+  # Build only: an optional GitHub token for the package downloads (bin/demo.sh: GITHUB_TOKEN or gh).
   github_token:
     environment: GITHUB_TOKEN
   evo_db_password:

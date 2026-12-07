@@ -57,11 +57,11 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.DEMO_REPO_TOKEN }}
     steps:
-      - name: Token for the private package repositories
+      - name: Token for the package repositories
         id: token
         run: |
           if [ -z "$GITHUB_TOKEN" ]; then
-            msg="Skipped: the repository secret DEMO_REPO_TOKEN is not set (or not available to this run, e.g. a pull request from a fork). It needs read access (Contents: read) to elcreator/aFina, aFinaStripe, aDolibarr and aVoucher while they are private."
+            msg="Skipped: the repository secret DEMO_REPO_TOKEN is not set (or not available to this run, e.g. a pull request from a fork). It needs read access (Contents: read) to the package repositories."
             echo "::warning title=stand skipped::$msg"
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"
             echo "ok=false" >> "$GITHUB_OUTPUT"

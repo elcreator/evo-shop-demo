@@ -8,8 +8,8 @@
  *
  * A row is installed from Packagist when a release has the same code as the pinned ref (only docs,
  * tests or CI files differ), otherwise from a GitHub tarball of the commit as a path package.
- * GitHub access: /run/secrets/github_token (build) or GITHUB_TOKEN (pin); only needed while some
- * repositories are private. The token is never printed.
+ * GitHub access: /run/secrets/github_token (build) or GITHUB_TOKEN (pin), both optional. The token
+ * is never printed.
  */
 
 declare(strict_types=1);
@@ -92,7 +92,7 @@ function api(string $path): ?array
 function download(array $row, string $target): void
 {
     $tgz = tempnam(sys_get_temp_dir(), 'src');
-    // Public repositories: codeload (no API rate limit). With a token: the API, which also serves private ones.
+    // Without a token: codeload (no API rate limit). With a token: the API.
     $url = token() !== ''
         ? "https://api.github.com/repos/{$row['repo']}/tarball/{$row['commit']}"
         : "https://codeload.github.com/{$row['repo']}/tar.gz/{$row['commit']}";
@@ -100,7 +100,7 @@ function download(array $row, string $target): void
     if ($status !== 200) {
         fail("Cannot download {$row['repo']} at " . substr($row['commit'], 0, 12) . " (HTTP $status). "
             . (token() === ''
-                ? 'The repository is private: set GITHUB_TOKEN to a token with read access, or sign in with `gh auth login`.'
+                ? 'The repository cannot be read without a token: set GITHUB_TOKEN to a token with read access, or sign in with `gh auth login`.'
                 : 'The token has no read access to this repository, or the commit does not exist.'));
     }
     $tmp = sys_get_temp_dir() . '/x-' . $row['name'];
@@ -206,7 +206,7 @@ function pin(string $lock): void
             [$row['source'], $row['version'], $row['commit']] = ['packagist', $latest[0], $latest[1]];
         } else {
             $head = api("repos/{$row['repo']}/commits/{$row['ref']}")['sha']
-                ?? fail("{$row['repo']}: no ref {$row['ref']}" . (token() === '' ? ' (private? set GITHUB_TOKEN or sign in with gh)' : ''));
+                ?? fail("{$row['repo']}: no ref {$row['ref']}" . (token() === '' ? ' (no access? set GITHUB_TOKEN or sign in with gh)' : ''));
             if ($row['name'] !== 'evolution' && $latest !== null && sameCode($row['repo'], $latest[1], $head)) {
                 [$row['source'], $row['version'], $row['commit']] = ['packagist', $latest[0], $latest[1]];
             } else {
