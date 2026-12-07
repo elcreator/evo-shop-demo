@@ -18,7 +18,8 @@ How it works:
 - aFina reserves the amount in `afina_refunds` before it calls the provider, so a second refund
   cannot take more than is left, even while the first is still pending. The idempotency key
   comes from the order, the row and the nonce. A second post of the same form returns the
-  first answer, and aFinaStripe sends the same `Idempotency-Key` to Stripe.
+  first answer and starts no second refund. aFinaStripe sends Stripe an `Idempotency-Key`
+  derived from the same key, and the mock answers a repeated key with the first refund.
 - The mock answers `POST /v1/refunds` first, then posts the signed `refund.created` and
   `charge.refunded`. aFina records the refund fact from `refund.created` (or later from
   `refund.updated`) and publishes `PaymentRefunded`. The worker writes the `refund` row of the
@@ -70,7 +71,16 @@ The seed already walks this on two orders of its own, the last two it places:
      ledger     stripe-test captured 48.20; stripe-test refunded 12.90; captured 48.20, refunded 12.90, outstanding 12.90 EUR
    ```
 
-   A card refund is confirmed at once and its ledger row is written right away. The refunds of
+   A card refund is confirmed at once and its ledger row is written right away. The order
+   screen lists it under the payment:
+
+   ```
+   1  final   captured  48.20 EUR  stripe-test  pi_local_...                 [35.30] [Reason] [Refund]
+   2  refund  refunded  12.90 EUR  stripe-test  re_local_... ↳ pi_local_...
+   Order total: 48.20 EUR · Paid: 35.30 EUR · Balance due: 12.90 EUR
+   ```
+
+   The 12.90 *Balance due* is not owed by anyone; see [Known limits](#known-limits). The refunds of
    the order's PaymentIntent are in the mock's Refunds API (with the stand's test secret key):
 
    ```bash
@@ -95,8 +105,8 @@ The seed already walks this on two orders of its own, the last two it places:
      ledger     stripe-test captured 48.20; stripe-test refunded 12.90; stripe-test refunded 35.30; captured 48.20, refunded 48.20, outstanding 0.00 EUR
    ```
 
-   The row has no Refund button any more, and the mock refuses another refund of that
-   PaymentIntent with `charge_already_refunded`.
+   The payment row has no amount field and no Refund button any more, and the mock refuses
+   another refund of that PaymentIntent with `charge_already_refunded`.
 
 4. **Cancel the order.** Set its status to **Canceled** and save. The order is cancelled and
    refunded in full, so aDolibarr cancels the Dolibarr sales order, as in
@@ -108,6 +118,7 @@ The seed already walks this on two orders of its own, the last two it places:
      Dolibarr   sales order SO<yymm>-<nnnn> (#<n>), canceled, total 48.20 EUR incl. VAT, ...
    ```
 
+   The order screen still says `Paid: 0.00 EUR · Balance due: 48.20 EUR` (see Known limits).
    The other order works too: cancel first, then refund. The Dolibarr order is cancelled once
    the last refund lands.
 
@@ -176,18 +187,20 @@ The seed already walks this on two orders of its own, the last two it places:
   Refund button. Cancelling the order puts the 25.00 back on the gift card (aVoucher, as in
   scenario 14), but the card part cannot be refunded from the order screen. The order never
   becomes fully refunded, so the Dolibarr order stays validated.
-- **Balance due after a partial refund.** sCommerce computes the balance as the order total minus
-  what was paid net of refunds. After the 24.00 refund above, the order and the customer's pay
-  page say "Partly paid, 24.00 € to pay" although nobody owes anything.
+- **Balance due after a refund.** sCommerce computes the balance as the order total minus what
+  was paid net of refunds, whatever the order status. Every refund shows up as *Balance due* on
+  the order screen, also on a cancelled order. After the 24.00 SEPA refund above, the customer's
+  pay page even says "Partly paid, 24.00 € to pay" and offers to pay again, although nobody owes
+  anything.
 
-Both are reported upstream to sCommerce.
+Both are limits of sCommerce 1.4.2, not of aFina or the stand.
 
 ## Why it holds
 
 | Check | Result |
 |---|---|
 | Card refund, partial then the rest | two `re_local_...` at the mock, both `confirmed` at aFina, two `refunded` ledger rows |
-| Double click | same answer, one refund at aFina and at the mock (same nonce, same `Idempotency-Key`) |
+| Double click | same answer, one refund at aFina and at the mock (same nonce) |
 | SEPA refund | `pending` until `refund.updated`; no ledger row before; the amount stays reserved |
 | Shop manager | no `scommerce_payment_refund`, no `afina_refund`, no Refund button |
 | Cancel after a full refund | Dolibarr sales order cancelled |
