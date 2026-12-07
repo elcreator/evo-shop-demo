@@ -46,6 +46,9 @@ x-evo: &evo
     # aFinaStripe sends test-key calls here instead of api.stripe.com (never for live keys): the
     # local Checkout mock, which proxies the API to stripe-mock and serves the pay page.
     AFINA_STRIPE_API_BASE: http://stripe-checkout:8080
+    # aEvoAST's merged index (relative to core/) on the storage volume, so the index the seed merges
+    # is the one ast:search reads in the shop, its terminal and its worker.
+    AST_OUTPUT_PATH: storage/ast
   # A live key is never sent anywhere but Stripe; the stand's live connection has a fake key, and
   # api.stripe.com resolves to nowhere here, so a live (guest) card payment fails fast and offline.
   extra_hosts:

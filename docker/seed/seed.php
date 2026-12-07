@@ -982,6 +982,11 @@ function stepExtras(): void
     // No Ollama on the stand: symbol maps and a keyword index, no embeddings.
     $out = artisan('ast:parse --path=/var/www/html/core/vendor/evo-shop-demo/stand --layer=local --name=evo-shop-demo/stand --no-embeddings');
     say('aEvoAST: index of the stand package (keyword only) - ' . preg_replace('/\s+/', ' ', mb_strimwidth(trim($out), 0, 200)));
+    // ast:search reads only the merged index (AST_OUTPUT_PATH in compose.yaml: on the shared storage volume).
+    $out = artisan('ast:merge');
+    $merged = is_file('/var/www/html/core/' . (getenv('AST_OUTPUT_PATH') ?: '.ast') . '/merged.embeddings.bin');
+    say('aEvoAST: merged index ' . ($merged ? 'written' : 'MISSING') . ' - ' . preg_replace('/\s+/', ' ', mb_strimwidth(trim($out), 0, 200)));
+    $merged || fail('ast:merge wrote no index, so ast:search would fail');
 }
 
 /** Everything about one order, as JSON for the orchestrator. ORDER is the number (HOME-1001), an id or an identifier. */
@@ -994,6 +999,9 @@ function stepInspect(string $ref): void
     }
     $db = db();
     $summary = (new \Seiger\sCommerce\Payment\PaymentFlow())->summary($order);
+    // sCommerce still shows the total as due on a cancelled order whose payments were all returned; nothing is owed.
+    $cancelled = (int) $order->status === \Seiger\sCommerce\Models\sOrder::ORDER_STATUS_CANCELED
+        && (int) $order->payment_status === \Seiger\sCommerce\Models\sOrder::PAYMENT_STATUS_REFUNDED;
     $out = [
         'id' => (int) $order->id,
         'number' => \Seiger\sCommerce\Services\OrderReferenceFormatter::referenceWithPrefix($order->reference) ?? (string) $order->id,
@@ -1009,8 +1017,11 @@ function stepInspect(string $ref): void
         'promo' => $order->meta['avoucher']['promo']['total'] ?? null,
         'lines' => array_map(static fn($l) => ['sku' => $l['sku'] ?? '', 'quantity' => (int) ($l['quantity'] ?? 1), 'sum' => money($l['sumAsFloat'] ?? 0)],
             (array) $order->products),
+        'status' => (int) $order->status,
+        'payment_status' => (int) $order->payment_status,
+        'cancelled_refunded' => $cancelled,
         'captured' => money($summary->capturedMinor / 100),
-        'outstanding' => money($summary->outstandingMinor() / 100),
+        'outstanding' => money($cancelled ? 0 : $summary->outstandingMinor() / 100),
         'ledger' => $db->table('s_order_payments')->where('order_id', $order->id)->orderBy('id')->get()
             ->map(static fn($p) => "{$p->provider} {$p->status} " . money($p->amount))->all(),
     ];
@@ -1028,6 +1039,17 @@ function stepInspect(string $ref): void
         ? $db->table('afina_consumer_pauses')->whereIn('consumer_id', array_column($out['deliveries'], 'consumer_id') ?: [''])->whereNotNull('paused_at')
             ->get(['consumer_id', 'reason', 'paused_at', 'probe_at'])->map(static fn($r) => (array) $r)->all()
         : [];
+    // aDolibarr's answers to the order's OrderUpdated events that tried to cancel its Dolibarr order (D11).
+    $updates = $db->table('afina_events')->where('event_type', 'OrderUpdated')->where('source_entity_type', 'order')
+        ->where('source_entity_id', (string) $order->id)->pluck('event_id')->all();
+    $out['cancellation'] = $db->table('afina_deliveries')->whereIn('event_id', $updates ?: [''])->where('consumer_id', 'like', 'adolibarr/%')
+        ->orderBy('created_at')->get(['consumer_id', 'status', 'attempts', 'last_error', 'remote_receipt', 'updated_at'])
+        ->map(static fn($r) => ['consumer_id' => $r->consumer_id, 'status' => $r->status, 'attempts' => (int) $r->attempts, 'last_error' => $r->last_error,
+            'outcome' => json_decode((string) $r->remote_receipt, true)['cancel']['outcome'] ?? null, 'at' => (string) $r->updated_at])
+        // Open deliveries count only on a cancelled order: on any other they end as skips.
+        ->filter(static fn($r) => $r['outcome'] !== null
+            || ($r['status'] !== 'succeeded' && (int) $order->status === \Seiger\sCommerce\Models\sOrder::ORDER_STATUS_CANCELED))
+        ->values()->all();
     $out['dolibarr_order_id'] = $db->table('afina_external_refs')->where('provider', 'dolibarr')->where('entity_type', 'sales_order')
         ->where('local_id', (string) $order->id)->where('environment', $out['environment'])->value('external_id');
     $out['giftcards'] = $db->getSchemaBuilder()->hasTable('avoucher_gift_cards')
@@ -1168,6 +1190,14 @@ function report(array $i): bool
     }
     foreach ($i['paused'] ?? [] as $p) {
         say("  paused     {$p['consumer_id']} since {$p['paused_at']} UTC ({$p['reason']}), next probe {$p['probe_at']} UTC");
+    }
+    if (!empty($i['cancelled_refunded'])) {
+        say('  shop       order cancelled and fully refunded (sCommerce status 9, payment status 6): nothing due');
+    }
+    foreach ($i['cancellation'] ?? [] as $d) {
+        $error = $d['last_error'] ? ' - ' . preg_replace('/\s+/', ' ', substr((string) $d['last_error'], 0, 220)) : '';
+        say(sprintf('  cancel     %-32s %s after %d attempt(s)%s%s', $d['consumer_id'], $d['status'], $d['attempts'],
+            $d['outcome'] ? " ({$d['outcome']})" : '', $error));
     }
     if ($i['dolibarr_order_id'] === null) {
         say('  Dolibarr   no sales order');
@@ -1500,9 +1530,10 @@ switch ($action) {
         foreach (state()['orders'] ?? [] as $key => $o) {
             $i = inspect($o['number']) ?? fail("order $key ({$o['number']}) is gone");
             $exported = report($i);
-            $expect = $o['expect'] ?? SEED_ORDERS[$key]['expect'] ?? 'paid';
+            // A cancelled, fully refunded order is settled: nothing is due, whatever its expectation was.
+            $expect = $i['cancelled_refunded'] ? 'settled' : ($o['expect'] ?? SEED_ORDERS[$key]['expect'] ?? 'paid');
             // An order left open on its payment page may have been paid since.
-            $ok = match ($expect) { 'unpaid' => (float) $i['captured'] === 0.0, 'open' => true, default => $exported } && $ok;
+            $ok = match ($expect) { 'unpaid' => (float) $i['captured'] === 0.0, 'open', 'settled' => true, default => $exported } && $ok;
             say();
         }
         $codes = mailedCodes(CUSTOMERS['jana']['email']);

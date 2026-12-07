@@ -139,10 +139,12 @@ The seed wrote both into the Inspector's catalogue as the servers `evo-shop-admi
    - `avoucher.promo.stats`.
 
 5. **A write tool is refused for the manager token.** The manager token has `mcp:read mcp:call`
-   but not `mcp:write`. Try to save the vase's mapping from scenario 4:
+   but not `mcp:write`. Try to save the vase's mapping from scenario 4. The value is the numeric
+   Dolibarr product id of `VASE-STONE` (`8` on a freshly seeded stand; `bin/demo.sh map` prints
+   it as `#<n>`):
 
    ```bash
-   bin/demo.sh compose exec -T inspector mcp-inspector --cli --server evo-shop-manager --method tools/call --tool-name adolibarr.mapping.save --tool-arg domain=product_sku key=HOME-VASE value=VASE-STONE reason=demo
+   bin/demo.sh compose exec -T inspector mcp-inspector --cli --server evo-shop-manager --method tools/call --tool-name adolibarr.mapping.save --tool-arg domain=product_sku key=HOME-VASE value=8 reason=demo
    ```
 
    ```
@@ -152,14 +154,40 @@ The seed wrote both into the Inspector's catalogue as the servers `evo-shop-admi
    eMCP answers **403** `scope_denied`, and the CLI exits with code 3. Nothing was saved:
    `bin/demo.sh unmap HOME-VASE` still prints `aFina: no product_sku mapping for HOME-VASE`.
 
-   The `evo-shop-admin` token carries `mcp:write`. This walk did not call a write tool with it,
-   because such a call would really change the stand.
+6. **A ref instead of the id is refused, with the id suggested.** The `evo-shop-admin` token
+   carries `mcp:write`, so its write calls really change the stand. A value that fails the check
+   changes nothing, though. Save the vase's mapping with its Dolibarr ref (the connection id is in
+   `afina.connections`, and in the consumer names as `adolibarr/<uuid>/...`):
+
+   ```bash
+   bin/demo.sh compose exec -T inspector mcp-inspector --cli --server evo-shop-admin --method tools/call --tool-name afina.mapping.save --tool-arg connection=<uuid> domain=product_sku key=HOME-VASE value=VASE-STONE "reason=Vase is VASE-STONE in Dolibarr"
+   ```
+
+   ```
+   "isError": true
+   {"ok":false,"error":"afina.mapping_invalid","message":"Enter the numeric Dolibarr id, not the ref or code: product 8 has the ref or code VASE-STONE.",
+    "status":422,"errors":{"value":["..."]},"suggested_value":8}
+   ```
+
+   aDolibarr asked Dolibarr and found the product the ref belongs to. The agent shows
+   `suggested_value` to the owner instead of saving it unasked. `adolibarr.mapping.save` gives
+   the same answer, because both tools and the manager form share one check. With `value=8` the
+   save succeeds:
+
+   ```
+   {"mapping": {"domain": "product_sku", "key": "HOME-VASE", "source": "", "revision": 1}, "requeued": 0, "still_dead": 0}
+   ```
+
+   That one did change the stand. `bin/demo.sh unmap HOME-VASE` puts scenario 4 back.
 
 ## Why it holds
 
 - **Scopes on the token.** eMCP checks the token's scopes when a tool is called, not when tools
   are listed. The shop manager's token lacks `mcp:write`, so a write tool fails with HTTP 403
   `scope_denied`.
+- **Values are checked before they are saved.** aDolibarr implements aFina's mapping value
+  check, so an agent cannot store a ref, a code or an id Dolibarr does not have. It gets the
+  reason and, where one exists, the id to suggest.
 - **Same data as the manager.** The tools read aFina's, aDolibarr's and aVoucher's own records.
   `afina.health` matches the **Overview** tab, `adolibarr.order` matches `bin/demo.sh status`.
 - **Tokens are personal.** Each token belongs to an EVO user (`admin`, `manager`). Users manage
