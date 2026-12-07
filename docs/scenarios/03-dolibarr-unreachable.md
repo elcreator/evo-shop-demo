@@ -2,8 +2,9 @@
 
 **Shows:** the payment does not depend on the ERP. While Dolibarr is down, the customer pays, the
 order is paid in the shop's ledger and aFina records the capture. aDolibarr reports Dolibarr as
-down, so aFina pauses the export consumer instead of spending its attempts, probes Dolibarr, and
-the export completes exactly once when Dolibarr is back.
+down, so aFina pauses the export consumer instead of spending its attempts (for free, however
+long the outage lasts), probes Dolibarr, and the export completes exactly once when Dolibarr is
+back.
 
 **Needs:** a running stand. Placeholders and trimmed output: see
 [scenario 1](01-card-payment-to-dolibarr.md).
@@ -117,18 +118,27 @@ Leave Dolibarr running when you are done: the other scenarios need it.
 - The webhook only records the payment and writes `PaymentCaptured` to the outbox. The export
   runs later in the worker (`afina:deliver`), so an ERP outage never fails a payment. The ledger
   consumer and the gift card consumer are separate deliveries and succeed at once.
-- aDolibarr throws aFina's `ServiceUnavailableException` when Dolibarr cannot be reached, does
-  not answer in time, or a proxy answers 502, 503 or 504. The delivery stays `retry` without
-  spending an attempt, and the consumer pauses at once: no worker sends it anything but one probe
-  delivery per probe interval. Errors of one order, such as an unmapped product
-  ([scenario 4](04-unmapped-product.md)), stay ordinary retries that spend attempts.
+- aDolibarr throws aFina's `ServiceUnavailableException` when Dolibarr cannot be reached or a
+  proxy answers 502, 503 or 504. The delivery stays `retry` without spending an attempt, and the
+  consumer pauses at once: no worker sends it anything but one probe delivery per probe interval.
+  Such an outage wait is free however long it lasts; it never uses up the delivery's attempts.
+  Errors of one order, such as an unmapped product ([scenario 4](04-unmapped-product.md)), stay
+  ordinary retries that spend attempts.
+- A timeout alone does not count as an outage. Before it pauses the consumer, aDolibarr asks
+  Dolibarr's `GET /status` once (5 s, no retry). If Dolibarr answers, the timeout is an error of
+  this one order: a plain retry that spends an attempt, so an order that keeps timing out while
+  Dolibarr is up goes `dead` in the end instead of keeping the consumer paused. If it does not
+  answer, the consumer pauses as above. (aDolibarr README, "Dolibarr outages"; this walk stops
+  the container, which is a connection failure and pauses without the check.)
 - Each Dolibarr order carries the shop order in its `ref_ext` (`evo:default:order:<id>`), and
   aFina keeps the link (`afina_external_refs`). After the outage the export produced exactly one
   order: on the walk, Dolibarr held 7 sales orders with 7 distinct `ref_ext` values.
 
 ## Note
 
-A probe that reaches Dolibarr but fails on the order itself (an unmapped product, say) does not
-lift the pause: aFina lifts it only on a success. On the walk, an outage order with the unmapped
-`HOME-VASE` kept the consumer paused after Dolibarr was back, spending an attempt per probe, until
-the mapping was saved and **Resume now** was pressed.
+A probe that reaches Dolibarr but fails on the order itself (an unmapped product, say) lifts the
+pause as well: any answer from Dolibarr other than "down" shows it is back. The probe delivery
+then retries, or goes dead, like any error of one order, and the other orders go on. On the walk,
+an outage order with the unmapped `HOME-VASE` was the only export pending; the first probe after
+Dolibarr was back answered `UNMAPPED_PRODUCT`, the `paused` line was gone, and the order kept
+retrying with backoff until its mapping was saved ([scenario 4](04-unmapped-product.md)).
