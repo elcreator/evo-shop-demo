@@ -27,7 +27,7 @@ run it again at any time, it only does what is missing. `bin/demo.sh reset` star
 | Terminal | <http://localhost:8621/term/> |
 
 `bin/demo.sh credentials` prints the sign-ins again; [URLs and sign-ins](#urls-and-sign-ins) has
-the details and [Scenarios](#scenarios) the walkthroughs.
+the details and [Scenarios](#scenarios) the walkthroughs. [Videos](docs/videos.md): every flow in short clips.
 
 ## Requirements
 
