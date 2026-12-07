@@ -84,7 +84,9 @@ RUN rm -rf /packages/*/vendor /packages/*/tmp /packages/*/.git /packages/*/compo
 WORKDIR /var/www/html
 COPY --from=sources /evo/ /var/www/html/
 COPY --from=sources /composer.json /var/www/html/core/custom/composer.json
-# sCommerce needs PHP ^8.4; the CMS checkout may pin an older platform for its own tests. The
+# sCommerce needs PHP ^8.4; the CMS checkout may pin an older platform for its own tests. The platform
+# is the image's own PHP: roave/security-advisories (CMS require-dev) refuses PHP releases with
+# known advisories, e.g. any 8.4 below 8.4.28. The
 # packages of core/custom/composer.json are merged in by wikimedia/composer-merge-plugin. The GitHub
 # token, when there is one, only lifts Composer's GitHub download limits; it is not written anywhere.
 RUN --mount=type=secret,id=github_token,required=false \
@@ -93,7 +95,7 @@ RUN --mount=type=secret,id=github_token,required=false \
     && if [ -n "$t" ]; then export COMPOSER_AUTH="{\"github-oauth\":{\"github.com\":\"$t\"}}"; fi \
     && rm -f .git && cp ht.access .htaccess \
     && cd core \
-    && composer config platform.php 8.4.0 \
+    && composer config platform.php "$(php -r 'echo PHP_VERSION;')" \
     && if [ "$WITH_SCOMMERCE" != 1 ]; then php -r '$f = "custom/composer.json"; $j = json_decode(file_get_contents($f), true); $keep = ["elcreator/afina", "elcreator/afinastripe", "elcreator/adolibarr"]; $j["require"] = array_intersect_key($j["require"], array_flip($keep)); file_put_contents($f, json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'; fi \
     && composer update --no-dev --no-scripts --no-interaction --minimal-changes --with-all-dependencies \
         $(php -r 'echo implode(" ", array_keys(json_decode(file_get_contents("custom/composer.json"), true)["require"]));') \

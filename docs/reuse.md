@@ -127,8 +127,9 @@ require by version (sGallery, sSeo) get a `version` derived from their checkout'
 bin/demo.sh compose exec evo cat /usr/local/share/demo-packages.txt
 ```
 
-The Dockerfile sets Composer's `platform.php` to 8.4.0 inside the image copy, because sCommerce
-needs PHP 8.4 while an EVO checkout may pin an older platform for its own tests.
+The Dockerfile sets Composer's `platform.php` to the image's own PHP version inside the image copy,
+because sCommerce needs PHP 8.4 while an EVO checkout may pin an older platform for its own tests, and
+`roave/security-advisories` refuses PHP releases with known advisories.
 
 ### Packagist (`PACKAGES=packagist`)
 
