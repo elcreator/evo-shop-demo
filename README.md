@@ -1,105 +1,159 @@
 # evo-shop-demo
 
-A runnable demo of the open-source Evolution CMS commerce stack in **direct mode**: an EVO shop
-takes card payments and every paid order lands in the ERP as a sales order, with no hosted
-service in between.
-
-| Part | What it does here |
-|---|---|
-| [Evolution CMS](https://github.com/evolution-cms/evolution) 3.5 on PHP 8.4, MariaDB | the site and its manager |
-| [sCommerce](https://packagist.org/packages/seiger/scommerce) (`seiger/scommerce ^1.4.2`, Packagist) | catalogue, delivery methods, orders |
-| aFina | integration kernel: connections, mappings, payments, the event outbox and deliveries |
-| aFinaStripe | Stripe Checkout provider for aFina, here against `stripe/stripe-mock` |
-| aDolibarr | exports paid orders to Dolibarr as validated sales orders |
-| [Dolibarr](https://www.dolibarr.org/) 20, MariaDB | the ERP |
-
-The shop sells physical goods with delivery (courier with a flat fee, or store pickup) and gift
-cards, which are sCommerce products of the **Virtual** type: not shipped, no inventory.
+A runnable demo of the open-source Evolution CMS commerce stack: **Hearth & Co.**, a small
+home-goods shop with an English storefront written in Latte, card and SEPA payments through
+Stripe Checkout, gift cards and promo codes, and every paid order exported to the Dolibarr ERP.
+Everything runs locally in Docker, in test mode, with no hosted service in between.
 
 The demo is meant to be read and reused. Every scenario in [docs/scenarios](docs/scenarios) has
 numbered steps, the command or click for each, and the output you should see.
 [docs/reuse.md](docs/reuse.md) explains how to build another demo from this one.
+
+## Packages and what they do here
+
+| Package | Used for |
+|---|---|
+| [Evolution CMS](https://github.com/evolution-cms/evolution) 3.5 on PHP 8.4, MariaDB | the site and its manager |
+| [sCommerce](https://packagist.org/packages/seiger/scommerce) (Packagist) | catalogue, towel colours as cart options, cart, checkout, delivery methods, orders, the payments ledger, order references `HOME-1001...` |
+| sGallery | product photos |
+| sSeo | page titles, descriptions and canonical URLs (product meta included) |
+| aLatteX | every storefront template is a Latte file (`docker/storefront/views/`), EVO tags included |
+| aSocialAuth | customer sign-in with a password; the Google button sends the browser to Google's authorization endpoint with a placeholder client id, where Google refuses the unknown client (no OAuth app on a local stand) |
+| aFina | integration kernel: connections, mappings, payments, the event outbox and deliveries; offers the Stripe methods to sCommerce; the **aFina** manager module (Modules > aFina) |
+| aFinaStripe | Stripe Checkout provider for aFina: card and SEPA Direct Debit (asynchronous), against the local Checkout mock |
+| aVoucher | gift cards (`GIFT-25`, `GIFT-50`): codes mailed after payment, redeemed at checkout as a payment, partial use; promo code `HOME10` |
+| aDolibarr | exports fully paid orders to Dolibarr as validated sales orders (lines, VAT, shipping, discount, gift card liability, payment type) |
+| eMCP | MCP endpoint `/mcp/content` for AI agents, with the tools of aFina, aDolibarr, aVoucher, aIMage, aMount and aDataForSeo |
+| aIMage | AI image jobs, against a **local mock** gateway (no ai.artur.work account on a local stand) |
+| aDataForSeo | SEO research in DataForSEO's **demo mode** (invented answers, nothing leaves the stand) |
+| aMount | copies product photos to S3 (S3Mock) |
+| aEvoAST | code index of the site for agents (`php artisan ast:parse`, no embeddings on the stand) |
+| [Dolibarr](https://www.dolibarr.org/) 20, MariaDB | the ERP |
+
+Not on the stand: aPhalcon, aSync (the hosted sync service) and aFinaBuymeacoffee.
+
+## Services and ports
+
+All ports are bound to 127.0.0.1. `bin/demo.sh up` refuses to start when one of them is taken.
+
+| Port | Service |
+|---|---|
+| 8621 | the shop: storefront, EVO manager, terminal at `/term/`, eMCP at `/mcp/content` |
+| 8622 | Dolibarr |
+| 8623 | the same EVO without sCommerce (optional, `bin/demo.sh up-nosc`) |
+| 8624 | Stripe Checkout mock (pay page and API proxy to `stripe/stripe-mock`) |
+| 8625 | Mailpit: every mail the shop sends |
+| 8626, 8627 | MCP Inspector (official web UI) and its proxy |
+| 8628 | S3Mock, bucket `evo-shop` |
+
+## Requirements
+
+- Docker with Compose v2. On Windows, run `bin/demo.sh` from Git Bash or MSYS2; it calls
+  `docker.exe`.
+- About 4 GB of disk for the images, and the ports above free.
+- Network access during the image build (Composer, ttyd release binary).
+- Local checkouts of Evolution CMS 3.5.x and of the packages until they are on Packagist (see
+  [Package sources](#package-sources)).
+
+## Quick start
+
+```bash
+cp .env.example .env      # then set the package paths in .env (bin/demo.sh does the copy too)
+bin/demo.sh up            # secrets, build, start, seed: about 10 minutes the first time
+bin/demo.sh credentials   # every URL, sign-in and token of this stand
+bin/demo.sh verify        # every URL, the demo orders, Dolibarr, the gift card mail, the MCP tools
+```
+
+## URLs and sign-ins
+
+Passwords and tokens are generated per stand into `secrets/` (gitignored);
+`bin/demo.sh credentials` prints them all.
+
+| | URL | Sign in |
+|---|---|---|
+| Storefront | <http://localhost:8621/> | customer `jana.test@example.test` / `secrets/jana_password`, or as a guest |
+| EVO manager | <http://localhost:8621/manager/> | `admin` / `secrets/evo_admin_password` |
+| EVO manager, shop manager | same | `manager` / `secrets/manager_password` (role **Shop manager**) |
+| Terminal (ttyd, in `core/`) | <http://localhost:8621/term/> | `term` / `secrets/term_password` |
+| Dolibarr | <http://localhost:8622/> | `admin` / `secrets/dolibarr_admin_password` |
+| Stripe Checkout mock | <http://localhost:8624/> | none |
+| Mailpit | <http://localhost:8625/> | none |
+| MCP Inspector | `http://localhost:8626/?MCP_INSPECTOR_API_TOKEN=<secrets/inspector_token>` | servers `evo-shop-manager`, `evo-shop-admin` are preconfigured |
+| S3Mock | <http://localhost:8628/evo-shop> | any key and secret |
+
+**Users.** `admin` is the EVO administrator. `manager` has the role *Shop manager*: the
+manager, sCommerce, and aFina's `afina_view` and `afina_manage` permissions, but no money
+actions (no refunds, no captures). Jana is a registered customer marked as a **trusted test
+customer**: her orders are test orders, paid on the Stripe mock. A guest checkout is a live
+order, and it is refused before anything leaves the stand: aFinaStripe requires `https` return URLs
+for live payments (the stand runs on `http://localhost`), and the live key is a fake anyway.
+
+**eMCP tokens.** The seed issues two personal access tokens: `admin` (scopes `mcp:read mcp:call
+mcp:write`) and `manager` (`mcp:read mcp:call`). The Inspector's catalogue holds both.
+
+## The storefront
+
+| Page | URL |
+|---|---|
+| Home: categories and products | <http://localhost:8621/> |
+| Category | <http://localhost:8621/kitchen/>, `/bedroom/`, `/gifts/` |
+| Product (towel with three colours) | <http://localhost:8621/bedroom/home-towel/> |
+| Cart | <http://localhost:8621/cart/> |
+| Checkout: address, delivery, payment method, gift card and promo code | <http://localhost:8621/checkout/> |
+| Thank you (with the gift card codes of the order) | `/thank-you/?order=<identifier>` |
+| Pay what an order still owes | `/pay/?order=<identifier>` |
+| Account: orders and gift cards | <http://localhost:8621/account/> |
+| Sign in | <http://localhost:8621/login/> |
+
+The checkout lists the payment methods sCommerce reports as available: **Card** and **SEPA
+Direct Debit** (aFina, from the live Stripe connection; a test order is paid on the test
+connection) and **Gift card** (aVoucher). Pay with card `4242 4242 4242 4242` or IBAN
+`DE89 3704 0044 0532 0130 00` on the Checkout mock; Stripe Checkout then sends the customer back to
+the thank-you page, and the mock posts the signed webhook Stripe would send.
 
 ## How a paid order travels
 
 ```mermaid
 flowchart LR
     subgraph shop["EVO shop :8621"]
-        sc["sCommerce<br/>order"]
+        sc["sCommerce<br/>checkout, order, ledger"]
+        av["aVoucher<br/>gift card, promo"]
         af["aFina<br/>payments, outbox"]
         st["aFinaStripe"]
-        ad["aDolibarr<br/>consumer"]
+        ad["aDolibarr"]
         wk["evo-worker<br/>afina:deliver"]
     end
-    sm["stripe-mock<br/>(Stripe API)"]
+    co["Checkout mock :8624<br/>(stripe-mock behind it)"]
     doli["Dolibarr 20 :8622"]
-    seed["seed / bin/demo.sh<br/>signs Stripe webhooks"]
+    mail["Mailpit :8625"]
 
-    sc -- "pay order" --> af
+    sc -- "card / SEPA" --> af
+    sc -- "gift card" --> av
     af --> st
-    st -- "Checkout Session" --> sm
-    seed -- "checkout.session.completed<br/>Stripe-Signature" --> af
-    af -- "PaymentCaptured<br/>(outbox)" --> wk
-    wk --> ad
-    ad -- "REST API: thirdparty,<br/>sales order, validate" --> doli
-    ad -. "reads the order" .-> sc
+    st -- "Checkout Session" --> co
+    co -- "signed checkout.session.*<br/>webhook" --> af
+    av -- "capture (giftcard)" --> af
+    af -- "PaymentCaptured (outbox)" --> wk
+    wk -- "ledger row" --> sc
+    wk -- "gift card codes" --> av
+    av --> mail
+    wk -- "fully paid order" --> ad
+    ad -- "REST API" --> doli
 ```
 
-1. The order is created in sCommerce and paid: aFina opens a payment, and aFinaStripe creates a
-   Stripe Checkout Session (here on stripe-mock).
-2. Stripe calls the webhook `POST /afina/finance/webhooks/{connection public id}` with a
-   signed `checkout.session.completed`. stripe-mock sends no webhooks, so the seed signs and
-   posts the event itself, with the stand's `whsec_` secret.
-3. aFinaStripe verifies the signature; aFina records one capture fact and publishes one
-   `PaymentCaptured` event through its outbox.
-4. The worker (`php artisan afina:deliver`) hands the event to aDolibarr, which reads the order
-   from sCommerce, finds or creates the customer, maps products, delivery, payment method and tax,
-   and creates and validates the sales order in Dolibarr (`ref_ext` `evo:default:order:<id>`).
+1. The customer checks out. For card or SEPA, aFina opens a payment and aFinaStripe creates a
+   Checkout Session with return URLs to the storefront; the browser goes to the Checkout mock.
+2. The customer pays. The mock posts a signed `checkout.session.completed` (SEPA: then
+   `checkout.session.async_payment_succeeded`) to
+   `POST /afina/finance/webhooks/{connection public id}` and returns the customer to
+   `/thank-you/?order=<identifier>`.
+3. aFina records one capture and publishes one `PaymentCaptured` through its outbox. A gift card
+   payment is recorded the same way (internal source `giftcard`).
+4. The worker (`php artisan afina:deliver`) delivers the event: the sCommerce ledger row,
+   aVoucher's gift card codes (mailed to Mailpit) and, once the order is fully paid, aDolibarr's
+   sales order (`ref_ext` `evo:default:order:<id>`).
 
 Failures are retried with backoff and never produce a second order: see the scenarios.
-
-## Requirements
-
-- Docker with Compose v2 (`docker compose`). On Windows, run `bin/demo.sh` from Git Bash or
-  MSYS2; it calls `docker.exe`.
-- About 3 GB of disk for the images and free ports 8621, 8622 and 8623 on 127.0.0.1.
-- Network access during the image build (Composer installs sCommerce from Packagist).
-- Local working copies of Evolution CMS 3.5.x, aFina, aFinaStripe and aDolibarr until those
-  packages are on Packagist (see [Package sources](#package-sources)).
-
-## Quick start
-
-```bash
-cp .env.example .env      # then set the package paths in .env (bin/demo.sh does the copy too)
-bin/demo.sh up            # secrets, build, start, seed: about 5-10 minutes the first time
-bin/demo.sh credentials   # the stand-local sign-ins
-bin/demo.sh verify        # the demo orders and their Dolibarr sales orders, with URLs
-```
-
-`up` ends with the three seeded orders, each with its Dolibarr sales order.
-
-```bash
-bin/demo.sh up-nosc       # optional: the same shop without sCommerce on :8623 (scenario 5)
-```
-
-## URLs and sign-ins
-
-All ports are bound to 127.0.0.1. Passwords are generated per stand into `secrets/`
-(gitignored); `bin/demo.sh credentials` prints them.
-
-| | URL | Sign in |
-|---|---|---|
-| EVO manager | <http://localhost:8621/manager/> | `admin` / `secrets/evo_admin_password` |
-| sCommerce orders | manager menu **Commerce > Orders**, then **Test orders** (demo orders are test orders) | |
-| sCommerce products, deliveries | **Commerce > Products**, **Commerce > Deliveries** | |
-| Dolibarr | <http://localhost:8622/> | `admin` / `secrets/dolibarr_admin_password` |
-| Dolibarr sales orders | <http://localhost:8622/commande/list.php> | |
-| EVO without sCommerce | <http://localhost:8623/manager/> | `admin` / `secrets/evo_admin_password` |
-
-<http://localhost:8621/> is EVO's default start page: the demo has no storefront theme. Orders
-are placed with `bin/demo.sh order`, which creates the sCommerce order and pays it through
-aFina's PHP API, the same calls a checkout makes. Manager pages carry a per-session token, so
-the docs give click paths instead of deep links.
 
 ## What the seed creates
 
@@ -107,45 +161,69 @@ the docs give click paths instead of deep links.
 
 | | |
 |---|---|
-| Catalogue | `DEMO-MUG` Ceramic mug 12.00, `DEMO-TEE` Organic cotton T-shirt 24.90, `DEMO-CAP` Baseball cap 18.50, `DEMO-SOCKS` Merino wool socks 9.90, `DEMO-POSTER` Art poster A2 15.00 (physical, with weights); `GIFT-25` 25.00 and `GIFT-50` 50.00 (Virtual). Prices in EUR, VAT included. |
-| Delivery | `courier` 3.90 EUR flat, `pickup` free (store pickup) |
-| Customers | registered `jana.test@example.test`; guest `peter.guest@example.test` |
-| Dolibarr | a warehouse with stock, the same products by ref (`DEMO-SOCKS` is `SOCKS-MERINO` there, `DEMO-POSTER` is `POSTER-A2`), services `GIFT-25`, `GIFT-50`, `SHIPPING`, `ADJUSTMENT` |
-| aFina | a Stripe test connection (fake `sk_test_` key, `whsec_` secret) and a Dolibarr test connection (the Dolibarr admin's API key) |
-| Mappings | `payment_method` card -> CB; `shipping_method` courier -> TRANS, pickup -> CATCH; `tax_rate` SK and `*` -> 20 %; `warehouse` default; `product_sku` DEMO-SOCKS -> SOCKS-MERINO. The other SKUs equal their Dolibarr refs and link by themselves; `DEMO-POSTER` is left unmapped for scenario 4. |
-| Orders | `DEMO-1001` physical, courier (Jana); `DEMO-1002` mixed: cap + gift card, courier (Jana); `DEMO-1003` gift card only, no delivery (guest) |
-
-Each order is paid with card 4242 through a stripe-mock Checkout Session and a signed
-`checkout.session.completed`, and exported to Dolibarr.
+| Catalogue | `HOME-MUG` Stoneware mug 12.90, `HOME-CANDLE` Soy candle 18.50, `HOME-TOWEL` Waffle towel 24.00 (sage, sand, chalk white: Dolibarr `HOME-TOWEL-SAGE/SAND/WHITE`), `HOME-CUSHION` Linen cushion cover 29.90, `HOME-BLANKET` Merino blanket 79.00, `HOME-VASE` Stoneware vase 34.00 (deliberately unmapped: Dolibarr `VASE-STONE`), `GIFT-25`, `GIFT-50` (Virtual). EUR, VAT 20 % included. |
+| Categories | Kitchen, Bedroom & bath, Gifts |
+| Photos | simple placeholder images drawn by the seed with PHP GD (no third-party photos; no licence needed) |
+| Delivery | `courier` 3.90 EUR, `pickup` free |
+| Payment methods | Card, SEPA Direct Debit (aFina, live Stripe connection), Gift card (aVoucher) |
+| Promo | `HOME10`: 10 % off goods |
+| Users | `admin`, `manager` (Shop manager), customer Jana (trusted test customer), guest Peter |
+| Dolibarr | a warehouse with stock, the products by ref, services `SHIPPING`, `ADJUSTMENT`, `GIFT-ADVANCE` (gift card liability, 0 % VAT), payment type `GIFT` (Gift card) |
+| aFina | Stripe test and live connections (fake keys), Dolibarr test connection; mappings `payment_method` card -> CB, sepa_debit -> PRE, giftcard -> GIFT; `shipping_method` courier -> TRANS, pickup -> CATCH; `tax_rate` SK and `*` -> 20 %; `warehouse` default; `voucher_product` * -> GIFT-ADVANCE |
+| Orders | through the storefront, like a browser: `HOME-1001` card (Jana); `HOME-1002` candle + gift card 50, card, code mailed; `HOME-1003` blanket with `HOME10` and that gift card, the rest by card; `HOME-1004` SEPA; `HOME-1005` guest, refused (live) |
+| Extras | eMCP tokens and the Inspector catalogue; aMount S3 copy of the photos; aDataForSeo demo project; aEvoAST index of the stand's code |
 
 ## Scenarios
 
-| # | Scenario | |
-|---|---|---|
-| 1 | [Card payment -> order paid -> Dolibarr sales order](docs/scenarios/01-card-payment-to-dolibarr.md) | |
-| 2 | [Duplicate webhook and replay: one payment, one Dolibarr order](docs/scenarios/02-duplicate-webhook.md) | |
-| 3 | [Dolibarr unreachable, then back](docs/scenarios/03-dolibarr-unreachable.md) | |
-| 4 | [Unmapped product: retry until the mapping is saved](docs/scenarios/04-unmapped-product.md) | |
-| 5 | [Shop without sCommerce](docs/scenarios/05-without-scommerce.md) | |
-| 6 | [Payment methods chosen in sCommerce](docs/scenarios/06-payment-method-choice.md) | coming with aFina K18 |
-| 7 | [Physical order with delivery](docs/scenarios/07-physical-order-with-delivery.md) | |
-| 8 | [Mixed order: physical goods and a gift card](docs/scenarios/08-mixed-order.md) | |
-| 9 | [Gift card delivered instantly after payment](docs/scenarios/09-gift-card-instant-delivery.md) | not implemented yet |
+| # | Scenario |
+|---|---|
+| 1 | [Card payment -> order paid -> Dolibarr sales order](docs/scenarios/01-card-payment-to-dolibarr.md) |
+| 2 | [Duplicate webhook and replay: one payment, one Dolibarr order](docs/scenarios/02-duplicate-webhook.md) |
+| 3 | [Dolibarr unreachable, then back](docs/scenarios/03-dolibarr-unreachable.md) |
+| 4 | [Unmapped product: retry until the mapping is saved](docs/scenarios/04-unmapped-product.md) |
+| 5 | [Shop without sCommerce](docs/scenarios/05-without-scommerce.md) |
+| 6 | [Payment methods at checkout](docs/scenarios/06-payment-method-choice.md) |
+| 7 | [Physical order with delivery](docs/scenarios/07-physical-order-with-delivery.md) |
+| 8 | [Mixed order: goods and a gift card](docs/scenarios/08-mixed-order.md) |
+| 9 | [Gift card: bought, mailed, redeemed](docs/scenarios/09-gift-card-instant-delivery.md) |
+| 10 | [Promo code](docs/scenarios/10-promo-code.md) |
+| 11 | [SEPA Direct Debit (asynchronous)](docs/scenarios/11-sepa-debit.md) |
+| 12 | [The aFina manager module](docs/scenarios/12-afina-manager-module.md) |
+| 13 | [AI agents over MCP](docs/scenarios/13-mcp-agents.md) |
 
-## Stripe webhook events
+## Mocks
 
-Against real Stripe, point a webhook endpoint at
-`https://<your site>/afina/finance/webhooks/{connection public id}` and subscribe it to the events
-aFinaStripe handles:
+| Real thing | On the stand |
+|---|---|
+| Stripe API and Checkout | `stripe/stripe-mock` behind a small Checkout mock (`docker/stripe-checkout`): a pay page, the session state stripe-mock lacks, and signed webhooks. aFinaStripe sends test-key calls there through `AFINA_STRIPE_API_BASE`. |
+| Mail | Mailpit |
+| S3 | S3Mock |
+| ai.artur.work (aIMage) | **local mock** gateway (`docker/aimage-mock`), key `mock-demo-key` |
+| DataForSEO (aDataForSeo) | the package's own demo mode: **local mock** answers |
+| Google sign-in | placeholder OAuth keys: the button reaches Google's authorization endpoint, which refuses the unknown client |
 
-- `checkout.session.completed`
-- `checkout.session.async_payment_succeeded`
-- `checkout.session.async_payment_failed`
-- `checkout.session.expired`
-- `payment_intent.succeeded`
+## Stand workarounds
 
-The signature is `Stripe-Signature: t=<unix time>,v1=<HMAC-SHA256 of "t.body" with the whsec_ secret>`.
-The demo seed builds exactly that header.
+These work around gaps outside the stand; each is marked in the code:
+
+- **aFina's InternalPayments binding.** aFina's `FinanceServiceProvider` binds a class name that does
+  not exist instead of `Finance\Internal\InternalPayments`, so aVoucher would leave the gift card
+  payment unwired. The stand package (`docker/evo/demo-package/src/StandServiceProvider.php`) binds
+  the right class until aFina does.
+- **The Gift card payment type in Dolibarr.** Dolibarr's REST API cannot add entries to the payment
+  types dictionary, so the seed inserts `GIFT` (Gift card) through Dolibarr's database. On a real
+  Dolibarr, add it under Setup > Dictionaries > Payment methods.
+- **sSeo's lowercase redirect.** sSeo answers every path with a capital letter with a 301 to the
+  lowercased path, which breaks aVoucher's signed gift card links. `docker/evo/scommerce-settings.php`
+  adds `avoucher` and `asocialauth` to sSeo's `redirect_skip_prefixes`.
+- **Links from the worker.** Gift card mails are sent by the queue worker, which has no request
+  to take the host and port from; `EVO_SITE_HOSTNAMES` in `compose.yaml` pins them to the published
+  address.
+- **The courier address.** The storefront copies the customer's address into flat delivery fields
+  (`delivery.address`, `city`, `zip`, `country`), which aFina's order snapshot keeps and
+  aDolibarr's public note reads; `StandServiceProvider` adds the validation rules sCommerce needs
+  to keep them. The checkout reads the delivery prices from the delivery methods, as
+  `sCheckout::getDeliveries()` returns none.
 
 ## Stop and reset
 
@@ -158,9 +236,9 @@ Both act on the compose project `evo-shop-demo` only.
 
 ## Package sources
 
-aFina, aFinaStripe and aDolibarr are not on Packagist yet, so the image copies local working
-copies (build contexts) and installs them with Composer path repositories. Their paths live in
-`.env`, relative to this repository:
+The elcreator packages are not on Packagist yet, so the image copies local checkouts (build
+contexts) and installs them with Composer path repositories. Their paths live in `.env`, relative
+to this repository (see `.env.example` for the full list):
 
 ```
 PACKAGES=local
@@ -168,17 +246,20 @@ EVO_SRC=../evolution
 AFINA_SRC=../aFina
 AFINASTRIPE_SRC=../aFinaStripe
 ADOLIBARR_SRC=../aDolibarr
+AVOUCHER_SRC=../aVoucher
+...
 ```
 
-Composer runs only inside the image build; the working copies are never modified. Once the
-packages are published, set `PACKAGES=packagist` in `.env` and run `bin/demo.sh up`: the image
-then requires them from Packagist with the constraints in `docker/evo/composer.packagist.json`.
-Details in [docs/reuse.md](docs/reuse.md#package-versions).
+Point them at the newest branch of each package (a worktree works). Composer runs only inside the
+image build; the checkouts are never modified. Once the packages are published, set
+`PACKAGES=packagist` in `.env` and run `bin/demo.sh up`: the image then requires them from
+Packagist with the constraints in `docker/evo/composer.packagist.json`. Details in
+[docs/reuse.md](docs/reuse.md#package-versions).
 
 ## Not real
 
-Everything is test mode. The Stripe key and webhook secret are generated fakes accepted only by
-stripe-mock, the customers use `example.test` addresses, and the companies are invented.
+Everything is test mode. The Stripe keys and webhook secret are generated fakes accepted only by
+the mocks, the customers use `example.test` addresses, and the companies are invented.
 
 ## License
 

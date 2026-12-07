@@ -1,50 +1,141 @@
-# Scenario 6: the admin enables payment methods in sCommerce, the customer picks one
+# Scenario 6: payment methods at checkout
 
-> **Not available yet.** This scenario comes with aFina card **K18**, the payment-method bridge
-> between sCommerce and aFina, which is not released. The stand does not run it. The steps below
-> describe the intended flow so the scenario can be added once K18 lands; they are not tested.
+**Shows:** payment methods are managed where shop admins expect them, in sCommerce. aFina offers
+the methods of a Stripe connection (card, SEPA Direct Debit) as sCommerce payment methods, and
+aVoucher adds the gift card. The customer picks one at checkout. The rows come from the
+**live** Stripe connection; a test order is paid through the **test** connection of the same
+provider.
 
-**Will show:** payment methods are managed where shop admins expect them, in sCommerce. Each
-aFina payment connection offers its methods (card, and later others) as sCommerce payment
-methods; the admin switches them on or off, orders and names them, and the customer chooses one
-at checkout. Payment status flows back into sCommerce's own payments ledger.
+**Needs:** a running stand. Sign-ins: `bin/demo.sh credentials` (Jana's password is on the line
+`customer jana.test@example.test / ...`).
 
-## Today
+## Steps
 
-Without K18 the demo pays orders directly through aFina's `PaymentInitiator`
-(`bin/demo.sh order`); sCommerce's payment methods list does not show the Stripe connection,
-and the sCommerce order's payment status is not updated from aFina.
+1. **Sign in as Jana.** Open <http://localhost:8621/login/>, enter `jana.test@example.test` and
+   her password. The account page says *Signed in as Jana Testova (jana.test@example.test)*
+   and *Your orders are test orders on this stand (trusted test customer)*.
 
-## Intended steps (with K18)
+2. **Open the checkout with something in the cart.** Add a product, for example the mug on
+   <http://localhost:8621/kitchen/home-mug/> (**Add to cart**), and open
+   <http://localhost:8621/checkout/>. A banner on top reads *Test mode: your orders are test
+   orders, paid on the local Stripe mock. No real money moves.* The **Payment** section lists:
 
-1. **Add the method from the connection.** An admin action (planned as an artisan command and
-   a manager button) creates one sCommerce payment method row per aFina connection and method
-   code, for example *Card (Stripe test)* for the demo's Stripe connection. Repeating the action
-   changes nothing: a method the admin switched off stays off.
+   ```
+   Payment
+   Card               Stripe
+   SEPA Direct Debit  Stripe
+   Gift card
+   ```
 
-2. **Enable, order and name it.** In the manager: **Commerce > Payments**. The new method
-   appears next to sCommerce's own methods. Switch it on, drag it to the top, give it a title
-   and description per language.
+   Card is preselected. In the form, the methods are the radio values
+   `afina_<live connection public id>_card`, `afina_<live connection public id>_sepa_debit` and
+   `giftcard`. Next to the summary are the **Gift card** and **Promo code** fields
+   ([scenarios 9](09-gift-card-instant-delivery.md) and [10](10-promo-code.md)). With an empty
+   cart the page only says *Your cart is empty*.
 
-3. **Disable another method.** Switch off a method (for example cash on delivery); it
-   disappears from checkout at once.
+   A guest (signed out) sees the same three methods, without the test mode banner. A guest
+   order is a live order.
 
-4. **Customer checkout.** On the storefront checkout, the customer sees only the enabled
-   methods in the admin's order, picks *Card*, and is sent to Stripe Checkout (here stripe-mock).
-   The amount comes from the order on the server, never from the browser.
+3. **Pay with a method.** `bin/demo.sh order` takes the method from the same checkout form:
 
-5. **Payment confirmed.** The signed `checkout.session.completed` arrives as in
-   [scenario 1](01-card-payment-to-dolibarr.md). In addition to the Dolibarr export, the
-   capture is written to sCommerce's payments ledger, so **Commerce > Orders** shows the order as
-   paid.
+   ```bash
+   bin/demo.sh order --items HOME-MUG:1                       # Card
+   bin/demo.sh order --items HOME-CUSHION:1 --method sepa_debit
+   ```
 
-6. **Test and live stay apart.** A test order only ever uses a test connection of the chosen
-   provider; a live order a live one.
+   For a card order (Jana, test) the result is `aFina payment <uuid> card captured`, ledger row
+   `stripe-test`. In **Modules > aFina > Payments** the payment reads `stripe · test · final ·
+   card`. The row the customer chose belongs to the live connection; aFina paid the test order
+   on the test connection. The seeded guest order `HOME-1005` shows the other side:
+   `stripe · live · final · card`, failed ([scenario 1](01-card-payment-to-dolibarr.md),
+   Variations).
 
-## What the demo will need
+4. **The manager's list.** Sign in to <http://localhost:8621/manager/> as `admin` (or `manager`)
+   and open **Commerce > Payments**:
 
-- A storefront checkout page (sCommerce `sCheckout`) on the demo site, since today orders are
-  created by the seed tool.
-- A seed step that adds the payment method from the Stripe test connection and a second,
-  disabled method, to show the admin's choice.
-- A `bin/demo.sh` command that places an order through the checkout with a chosen method.
+   ```
+   Method type                      Payment method name  Position  Mode
+   aFina payment (stripe · card)        Card                 1     Published
+   aFina payment (stripe · sepa_debit)  SEPA Direct Debit    2     Published
+   Gift card (giftcard)                 Gift card            3     Published
+   Bank Invoice (bank_invoice)          Bank invoice         4     Un-published
+   Cash (cash)                          Cash                 5     Un-published
+   ```
+
+   Each row has an **Edit** button: title, position and on/off are edited here, in sCommerce.
+   sCommerce's own Bank invoice and Cash methods are switched off, so the checkout does not
+   offer them. **Modules > aFina > Connections**, section *sCommerce payment methods*, lists the
+   two aFina rows (`card`, `sepa_debit`) with *Enabled Yes* and *Checkout Available*, and says
+   *Titles, order and on/off are edited in sCommerce.*
+
+5. **Add a method from a connection.** The seed created the rows with aFina's command (and
+   aVoucher's for the gift card). Run the command in the shop container as `www-data`:
+
+   ```bash
+   bin/demo.sh compose exec -T evo su -s /bin/sh www-data -c 'cd core && php artisan afina:scommerce-payment-method --help'
+   ```
+
+   ```
+   Description:
+     Add a sCommerce payment method from an aFina payment connection (idempotent).
+
+   Usage:
+     afina:scommerce-payment-method [options] [--] <connection> <method>
+
+   Arguments:
+     connection                 aFina connection id or public id
+     method                     Method code the provider offers, e.g. card or paypal
+
+   Options:
+         --inactive             Create the row switched off
+         --position[=POSITION]  List position; default after the last method
+         --title[=TITLE]        English title; default from the method code
+   ```
+
+   The connection ids are shown in **Modules > aFina > Connections**: `stripe <uuid>` with
+   type `payment` and environment `live`. Running the command again for a method that exists
+   changes nothing:
+
+   ```bash
+   bin/demo.sh compose exec -T evo su -s /bin/sh www-data -c 'cd core && php artisan afina:scommerce-payment-method <live connection id> card'
+   ```
+
+   ```
+   [afina:scommerce-payment-method] exists afina_<live public id>_card (id 1, active).
+   ```
+
+   With the test connection the command refuses (exit code 1), before it creates anything:
+
+   ```
+   [afina:scommerce-payment-method] Add payment methods from the live connection; test orders use the test connection of the same provider.
+   ```
+
+   aVoucher's counterpart is `php artisan avoucher:giftcards:payment-method`:
+
+   ```
+   [avoucher:giftcards:payment-method] exists giftcard (id 3, active).
+   ```
+
+   AI agents use the MCP tools `afina.scommerce.payment_methods` (read) and
+   `afina.scommerce.payment_method.add` (write) for the same thing
+   ([scenario 13](13-mcp-agents.md)).
+
+## Why it holds
+
+- **One row per live connection and method.** A test row would never take a live order, so
+  aFina refuses to add one. For a test order (Jana's, `meta.integration.environment = test`),
+  aFina switches to the test connection of the same provider. On the stand that connection uses
+  the Stripe mock. The live connection has a fake key and is never reached.
+- **The amount comes from the shop.** The browser sends only the chosen method. aFina opens the
+  payment for the order total that sCommerce computed, and the Checkout Session carries it.
+- **The status flows back into sCommerce.** The capture becomes a row in sCommerce's payments
+  ledger (`stripe-test captured ...`), and **Commerce > Orders** shows the order as *Paid*.
+
+## Notes
+
+- The **Payment methods** filter in **Commerce > Orders** lists only *SEPA Direct Debit* and
+  *Gift card*. The two aFina methods share the filter value `afina`, so the card and SEPA rows
+  collapse into one entry.
+- On the walk, **Commerce > Payments** printed two debug dumps above the page:
+  `Interface "Doctrine\Common\Cache\Cache" not found` and
+  `Interface "Spatie\Dropbox\RefreshableTokenProvider" not found`.
