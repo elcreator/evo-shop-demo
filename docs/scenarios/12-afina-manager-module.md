@@ -41,7 +41,8 @@ URLs.
    ```
 
    While Dolibarr is down ([scenario 3](03-dolibarr-unreachable.md)), *Waiting to retry* shows
-   the pending export. On the site without sCommerce ([scenario 5](05-without-scommerce.md)),
+   the pending export and *Paused consumers* lists the `adolibarr/...` consumer (lane *Live*,
+   reason *inactive*, *Paused at*, *Next probe*). On the site without sCommerce ([scenario 5](05-without-scommerce.md)),
    *Failed* `1` and *Failures by error code* `ORDER_SOURCE_MISSING`.
 
 4. **Connections.** Three connections, provider, type, environment, account, status and
@@ -113,9 +114,11 @@ URLs.
    avoucher/test/giftcards.v1          Events: PaymentCaptured, OrderCreated, OrderUpdated · Environment: test
    ```
 
-   *Live: Running. Pauses by itself while the service is down.* *History: Running*, with a
-   **Pause history** button and a *Reason* field. (While Dolibarr was down in scenario 3, the
-   live lane still read *Running*. The consumer counted *Waiting to retry: 1*.)
+   *Live: Running. Pauses by itself when the service reports that it is down.* *History:
+   Running*, with a **Pause history** button and a *Reason* field. (While Dolibarr was down in
+   scenario 3, the `adolibarr/...` live lane read *Paused · inactive · since &lt;time&gt; · Next
+   probe: &lt;time&gt;* with a **Resume now** button, and the consumer counted *Waiting to
+   retry: 1*. Resume now lifted the pause at once.)
 
 ## Admin and Shop manager
 

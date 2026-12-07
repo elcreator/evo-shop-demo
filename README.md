@@ -153,7 +153,9 @@ flowchart LR
    aVoucher's gift card codes (mailed to Mailpit) and, once the order is fully paid, aDolibarr's
    sales order (`ref_ext` `evo:default:order:<id>`).
 
-Failures are retried with backoff and never produce a second order: see the scenarios.
+Failures are retried with backoff and never produce a second order. While Dolibarr is down the
+export consumer pauses instead of spending attempts and resumes after a successful probe: see the
+scenarios.
 
 ## What the seed creates
 
@@ -206,10 +208,6 @@ Failures are retried with backoff and never produce a second order: see the scen
 
 These work around gaps outside the stand; each is marked in the code:
 
-- **aFina's InternalPayments binding.** aFina's `FinanceServiceProvider` binds a class name that does
-  not exist instead of `Finance\Internal\InternalPayments`, so aVoucher would leave the gift card
-  payment unwired. The stand package (`docker/evo/demo-package/src/StandServiceProvider.php`) binds
-  the right class until aFina does.
 - **The Gift card payment type in Dolibarr.** Dolibarr's REST API cannot add entries to the payment
   types dictionary, so the seed inserts `GIFT` (Gift card) through Dolibarr's database. On a real
   Dolibarr, add it under Setup > Dictionaries > Payment methods.
@@ -219,10 +217,11 @@ These work around gaps outside the stand; each is marked in the code:
 - **Links from the worker.** Gift card mails are sent by the queue worker, which has no request
   to take the host and port from; `EVO_SITE_HOSTNAMES` in `compose.yaml` pins them to the published
   address.
-- **The courier address.** The storefront copies the customer's address into flat delivery fields
-  (`delivery.address`, `city`, `zip`, `country`), which aFina's order snapshot keeps and
-  aDolibarr's public note reads; `StandServiceProvider` adds the validation rules sCommerce needs
-  to keep them. The checkout reads the delivery prices from the delivery methods, as
+- **The courier's zip and country.** The storefront sends the customer's street and city in
+  sCommerce's own courier fields (`delivery.courier.street`, `city`), which aFina lifts into the
+  order snapshot for aDolibarr's public note. sCommerce's courier has no zip or country field, so
+  those two go as flat `delivery.zip` and `delivery.country`, and `StandServiceProvider` adds the
+  validation rules sCommerce needs to keep them. The checkout reads the delivery prices from the delivery methods, as
   `sCheckout::getDeliveries()` returns none.
 
 ## Stop and reset
