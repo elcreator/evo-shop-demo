@@ -35,10 +35,6 @@ the details and [Scenarios](#scenarios) the walkthroughs.
   `bin/demo.sh` from Git Bash (or MSYS2); it calls `docker.exe`.
 - The ports 8621-8628 free on 127.0.0.1 (other ports: set `DEMO_*_PORT` in `.env`).
 - Network access during the build (GitHub, Packagist, Docker Hub).
-- While some package repositories are private (aFina, aFinaStripe, aDolibarr, aVoucher): read
-  access to them, either `GITHUB_TOKEN` in the environment or a signed-in GitHub CLI (`gh auth
-  login`). The token is handed to the build as a BuildKit secret; it never lands in an image layer,
-  a file or the log. Once the repositories are public, nothing is needed.
 
 ## The stack in short
 
@@ -307,10 +303,9 @@ nightly and by hand:
   `bin/demo.sh verify`, then `bin/demo.sh e2e`. On a failure it uploads the compose logs and the
   `verify` output as the artifact `stand-logs`.
 
-The stand job reads the private package repositories with the repository secret
-`DEMO_REPO_TOKEN`: a fine-grained token with **Contents: read** on aFina, aFinaStripe, aDolibarr
-and aVoucher. Without it (or in a pull request from a fork) the job says so in its summary and
-skips the stand; `images.yml` skips the two evo images the same way.
+The stand job and the evo images read the package repositories with the repository secret
+`DEMO_REPO_TOKEN` (a fine-grained token with **Contents: read**). Without it (or in a pull request
+from a fork) they say so in the run summary and skip.
 
 ## Ready-made images (optional)
 
@@ -325,9 +320,9 @@ DEMO_IMAGES=ghcr bin/demo.sh up                       # tag main
 DEMO_IMAGES=ghcr DEMO_IMAGE_TAG=<sha> bin/demo.sh up  # an exact commit
 ```
 
-The GHCR packages follow the repository's visibility, so they are private while the repository
-is. Until then, sign in first: `gh auth token | docker login ghcr.io -u <your GitHub user>
---password-stdin` (the token needs `read:packages`).
+The GHCR packages follow the repository's visibility. If a pull is refused, sign in first:
+`gh auth token | docker login ghcr.io -u <your GitHub user> --password-stdin` (the token needs
+`read:packages`).
 
 ## For package developers
 

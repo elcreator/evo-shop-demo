@@ -1,6 +1,6 @@
 # Publishes the stand's images to GHCR from main (never by hand): ghcr.io/elcreator/evo-shop-demo-<name>
 # with the tags `main` and the commit sha. `DEMO_IMAGES=ghcr bin/demo.sh up` pulls them instead of
-# building. The packages inherit the repository's visibility (private while the repository is).
+# building. The packages inherit the repository's visibility.
 name: images
 
 on:
@@ -41,14 +41,14 @@ jobs:
             file: docker/inspector/Dockerfile
     steps:
       # Like stand.yml: without the token the evo images are skipped with a warning, not failed.
-      - name: Token for the private package repositories
+      - name: Token for the package repositories
         id: token
         env:
           DEMO_REPO_TOKEN: ${{ secrets.DEMO_REPO_TOKEN }}
           NEEDS_TOKEN: ${{ startsWith(matrix.name, 'evo') }}
         run: |
           if [ "$NEEDS_TOKEN" = true ] && [ -z "$DEMO_REPO_TOKEN" ]; then
-            msg="Skipped ${{ matrix.name }}: the repository secret DEMO_REPO_TOKEN is not set. The evo images read private package repositories; it needs read access (Contents: read) to elcreator/aFina, aFinaStripe, aDolibarr and aVoucher while they are private."
+            msg="Skipped ${{ matrix.name }}: the repository secret DEMO_REPO_TOKEN is not set. It needs read access (Contents: read) to the package repositories."
             echo "::warning title=${{ matrix.name }} image skipped::$msg"
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"
             echo "ok=false" >> "$GITHUB_OUTPUT"

@@ -221,7 +221,7 @@ check_sources() { # every GitHub row of sources.lock is readable, before a long 
     done < <(tr -d '\r' < "$root/docker/evo/sources.lock" | grep -vE '^(#|name[[:space:]]|[[:space:]]*$)')
     [ -z "$denied" ] && return
     if [ -z "$GITHUB_TOKEN" ]; then
-        die "these repositories are private:$denied
+        die "these repositories cannot be read without a token:$denied
   Set GITHUB_TOKEN to a token with read access to them, or sign in with \`gh auth login\`, and run again."
     fi
     die "the GitHub token cannot read:$denied (or the pinned commit is gone; bin/demo.sh pin updates sources.lock)."
@@ -347,8 +347,8 @@ credentials() {
 
 images() { # build the stand's images, or pull the published ones (DEMO_IMAGES=ghcr)
     if [ "${DEMO_IMAGES:-build}" = ghcr ]; then
-        compose pull "$@" || die "cannot pull $DEMO_IMAGE_PREFIX-*:$DEMO_IMAGE_TAG. While the GHCR packages are private,
-  sign in first: gh auth token | $docker login ghcr.io -u <your GitHub user> --password-stdin"
+        compose pull "$@" || die "cannot pull $DEMO_IMAGE_PREFIX-*:$DEMO_IMAGE_TAG. If the GHCR packages need a sign-in:
+  gh auth token | $docker login ghcr.io -u <your GitHub user> --password-stdin"
         return
     fi
     if [ "$PACKAGES" = github ]; then

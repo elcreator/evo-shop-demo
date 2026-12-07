@@ -4,7 +4,7 @@
 #
 # PACKAGES picks where the CMS tree and the packages come from (stage sources-<PACKAGES>):
 #   github     sources.lock: GitHub tarballs by commit, or Packagist releases (no local files needed;
-#              the build secret github_token reads private repositories, never stored in a layer)
+#              the optional build secret github_token is never stored in a layer)
 #   local      the named build contexts (compose.yaml, paths from .env)
 #   packagist  Packagist, with docker/evo/composer.packagist.json; the CMS tree from the evo context
 ARG PACKAGES=github
