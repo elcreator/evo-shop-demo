@@ -91,7 +91,7 @@ again before it acts (aDolibarr config `sales_order.cancel_on_refund`, `cancel_s
 
 ## When the Dolibarr order is not cancelled
 
-Each case was walked on the stand. The delivery goes `dead` with its code, and the manager's
+The delivery goes `dead` with its code, and the manager's
 **Deliveries** tab shows the remedy. The operator handles the order in Dolibarr and then closes
 the delivery.
 
@@ -104,8 +104,8 @@ the delivery.
 
   A draft shipment is enough. The order is still *validated*, but it has a shipment:
   `ORDER_CANCEL_BLOCKED: Dolibarr order SO<yymm>-<nnnn> has shipments, so it was not cancelled`.
-  An invoiced order, a draft, a closed order or an order without this export's `ref_ext` is
-  blocked the same way.
+  By aDolibarr's rules, an invoiced order, a draft, a closed order or an order without this
+  export's `ref_ext` is blocked the same way; those were not walked on the stand.
 - **Validation moved stock.** If Dolibarr takes stock out when an order is validated
   (`STOCK_CALCULATE_ON_VALIDATE_ORDER`), only Dolibarr's own Cancel puts it back:
 

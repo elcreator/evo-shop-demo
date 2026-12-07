@@ -1046,7 +1046,10 @@ function stepInspect(string $ref): void
         ->orderBy('created_at')->get(['consumer_id', 'status', 'attempts', 'last_error', 'remote_receipt', 'updated_at'])
         ->map(static fn($r) => ['consumer_id' => $r->consumer_id, 'status' => $r->status, 'attempts' => (int) $r->attempts, 'last_error' => $r->last_error,
             'outcome' => json_decode((string) $r->remote_receipt, true)['cancel']['outcome'] ?? null, 'at' => (string) $r->updated_at])
-        ->filter(static fn($r) => $r['outcome'] !== null || $r['status'] !== 'succeeded')->values()->all();
+        // Open deliveries count only on a cancelled order: on any other they end as skips.
+        ->filter(static fn($r) => $r['outcome'] !== null
+            || ($r['status'] !== 'succeeded' && (int) $order->status === \Seiger\sCommerce\Models\sOrder::ORDER_STATUS_CANCELED))
+        ->values()->all();
     $out['dolibarr_order_id'] = $db->table('afina_external_refs')->where('provider', 'dolibarr')->where('entity_type', 'sales_order')
         ->where('local_id', (string) $order->id)->where('environment', $out['environment'])->value('external_id');
     $out['giftcards'] = $db->getSchemaBuilder()->hasTable('avoucher_gift_cards')
