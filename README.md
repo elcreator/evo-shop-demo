@@ -113,8 +113,8 @@ bin/demo.sh help          # everything else (scenario commands, down, destroy, c
 
 ## URLs and sign-ins
 
-Passwords and tokens are generated per stand into `secrets/` (gitignored);
-`bin/demo.sh credentials` prints them all.
+Passwords and tokens are generated per stand into `secrets/` (gitignored; a second stand gets
+`secrets/projects/<project>/`); `bin/demo.sh credentials` prints them all.
 
 | | URL | Sign in |
 |---|---|---|
@@ -285,8 +285,10 @@ bin/demo.sh reset         # destroy, then up
 ```
 
 All of them act on the stand's compose project only (`COMPOSE_PROJECT_NAME`, default
-`evo-shop-demo`). A second stand on the same machine needs its own project name and ports, set in
-the environment or in its `.env`:
+`evo-shop-demo`), including its secrets: `secrets/` for `evo-shop-demo`,
+`secrets/projects/<project>/` for any other, so resetting one stand never changes the passwords of
+another. A second stand on the same machine needs its own project name and ports, set in the
+environment or in its `.env`:
 
 ```bash
 COMPOSE_PROJECT_NAME=evo-shop-demo-2 DEMO_SHOP_PORT=8721 DEMO_DOLIBARR_PORT=8722 DEMO_SHOP_NOSC_PORT=8723 \

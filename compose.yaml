@@ -6,8 +6,9 @@
 #   bin/demo.sh up-nosc   plus the same shop without sCommerce (profile nosc)
 #
 # Use bin/demo.sh rather than `docker compose` directly: it generates the per-stand secrets
-# into secrets/ (gitignored), picks the package sources from .env (PACKAGES=github by default:
-# docker/evo/sources.lock) and hands a GitHub token to the build as the secret github_token.
+# into secrets/ (gitignored; secrets/projects/<project>/ for a second stand, via DEMO_SECRETS_DIR),
+# picks the package sources from .env (PACKAGES=github by default: docker/evo/sources.lock) and
+# hands a GitHub token to the build as the secret github_token.
 # Image names follow the compose project (DEMO_IMAGE_PREFIX), so a second stand never retags
 # the images of the first.
 name: evo-shop-demo
@@ -351,33 +352,33 @@ secrets:
   github_token:
     environment: GITHUB_TOKEN
   evo_db_password:
-    file: ./secrets/evo_db_password
+    file: ${DEMO_SECRETS_DIR:-./secrets}/evo_db_password
   evo_db_root_password:
-    file: ./secrets/evo_db_root_password
+    file: ${DEMO_SECRETS_DIR:-./secrets}/evo_db_root_password
   evo_admin_password:
-    file: ./secrets/evo_admin_password
+    file: ${DEMO_SECRETS_DIR:-./secrets}/evo_admin_password
   afina_secret:
-    file: ./secrets/afina_secret
+    file: ${DEMO_SECRETS_DIR:-./secrets}/afina_secret
   dolibarr_db_password:
-    file: ./secrets/dolibarr_db_password
+    file: ${DEMO_SECRETS_DIR:-./secrets}/dolibarr_db_password
   dolibarr_db_root_password:
-    file: ./secrets/dolibarr_db_root_password
+    file: ${DEMO_SECRETS_DIR:-./secrets}/dolibarr_db_root_password
   dolibarr_admin_password:
-    file: ./secrets/dolibarr_admin_password
+    file: ${DEMO_SECRETS_DIR:-./secrets}/dolibarr_admin_password
   dolibarr_instance_id:
-    file: ./secrets/dolibarr_instance_id
+    file: ${DEMO_SECRETS_DIR:-./secrets}/dolibarr_instance_id
   stripe_secret_key:
-    file: ./secrets/stripe_secret_key
+    file: ${DEMO_SECRETS_DIR:-./secrets}/stripe_secret_key
   stripe_webhook_secret:
-    file: ./secrets/stripe_webhook_secret
+    file: ${DEMO_SECRETS_DIR:-./secrets}/stripe_webhook_secret
   jana_password:
-    file: ./secrets/jana_password
+    file: ${DEMO_SECRETS_DIR:-./secrets}/jana_password
   manager_password:
-    file: ./secrets/manager_password
+    file: ${DEMO_SECRETS_DIR:-./secrets}/manager_password
   term_password:
-    file: ./secrets/term_password
+    file: ${DEMO_SECRETS_DIR:-./secrets}/term_password
   inspector_token:
-    file: ./secrets/inspector_token
+    file: ${DEMO_SECRETS_DIR:-./secrets}/inspector_token
 
 volumes:
   evo-dbdata:

@@ -25,7 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck bin/demo.sh
-        run: shellcheck bin/demo.sh
+        run: shellcheck bin/demo.sh bin/tests/*.sh
+      - name: secrets are per compose project
+        run: bin/tests/demo-secrets-test.sh
       - name: docker compose config
         run: |
           cp .env.example .env

@@ -27,12 +27,12 @@
 #   bin/demo.sh compose ...      any docker compose command on this project
 #
 # Settings live in .env (copied from .env.example on first run); the environment wins over .env,
-# e.g. COMPOSE_PROJECT_NAME=evo-shop-demo-ci DEMO_SHOP_PORT=8721 ... for a second stand.
+# e.g. COMPOSE_PROJECT_NAME=evo-shop-demo-ci DEMO_SHOP_PORT=8721 ... for a second stand. Secrets are
+# per project: secrets/ for evo-shop-demo, secrets/projects/<project>/ for any other.
 # DEMO_IMAGES=ghcr pulls the published images instead of building them.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-secrets="$root/secrets"
 docker="${DOCKER:-docker.exe}"
 command -v "$docker" >/dev/null 2>&1 || docker=docker
 export MSYS_NO_PATHCONV=1 # Git Bash / MSYS2: keep container paths such as /demo/seed.php unchanged
@@ -53,7 +53,17 @@ load_env() { # KEY=VALUE lines of .env, unless the environment already sets KEY
 load_env
 
 project="${COMPOSE_PROJECT_NAME:-evo-shop-demo}"
+[[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "COMPOSE_PROJECT_NAME may hold only a-z, 0-9, - and _ (got $project)"
 export COMPOSE_PROJECT_NAME="$project" PACKAGES="${PACKAGES:-github}"
+
+# The default project keeps the original secrets/, so a stand set up before per-project secrets keeps them.
+if [ "$project" = evo-shop-demo ]; then
+    secrets_rel=secrets
+else
+    secrets_rel="secrets/projects/$project"
+fi
+secrets="$root/$secrets_rel"
+export DEMO_SECRETS_DIR="./$secrets_rel" # compose.yaml: the files behind the compose secrets
 
 if [ "${DEMO_IMAGES:-build}" = ghcr ]; then
     export DEMO_IMAGE_PREFIX="${DEMO_IMAGE_PREFIX:-ghcr.io/elcreator/evo-shop-demo}" DEMO_IMAGE_TAG="${DEMO_IMAGE_TAG:-main}"
@@ -103,7 +113,29 @@ secret() { # $1 name, $2 value - written once, never overwritten
     fi
 }
 
+secret_names=(evo_db_password evo_db_root_password evo_admin_password dolibarr_db_password dolibarr_db_root_password
+    dolibarr_admin_password dolibarr_instance_id afina_secret stripe_secret_key stripe_webhook_secret jana_password
+    manager_password term_password inspector_token)
+
+adopt_shared_secrets() { # a second stand started before per-project secrets used secrets/; keep its credentials
+    local name
+    if [ "$project" = evo-shop-demo ] || [ -d "$secrets" ] || [ ! -s "$root/secrets/evo_db_password" ]; then return 0; fi
+    [ -n "$("$docker" volume ls -q --filter "label=com.docker.compose.project=$project" 2>/dev/null)" ] || return 0
+    mkdir -p "$secrets"
+    for name in "${secret_names[@]}"; do
+        if [ -f "$root/secrets/$name" ]; then cp -p "$root/secrets/$name" "$secrets/$name"; fi
+    done
+    echo "Copied the shared secrets/ of the existing stand $project into $secrets_rel/."
+}
+
+remove_secrets() { # only this project's files: secrets/ also holds the folders of the other projects
+    local name
+    for name in "${secret_names[@]}"; do rm -f "$secrets/$name"; done
+    if [ "$project" != evo-shop-demo ]; then rm -rf "$secrets"; fi
+}
+
 make_secrets() {
+    adopt_shared_secrets
     mkdir -p "$secrets"
     secret evo_db_password "$(random 24)"
     secret evo_db_root_password "$(random 24)"
@@ -351,7 +383,7 @@ case "${1:-help}" in
         ;;
     reset)
         compose --profile nosc down -v
-        rm -rf "$secrets"
+        remove_secrets
         up
         ;;
     up-nosc)
@@ -393,14 +425,14 @@ case "${1:-help}" in
         ;;
     destroy)
         compose --profile nosc down -v
-        rm -rf "$secrets"
+        remove_secrets
         ;;
     compose)
         shift
         compose "$@"
         ;;
     help | -h | --help)
-        sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
         echo "Unknown command $1; see bin/demo.sh help" >&2

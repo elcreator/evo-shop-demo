@@ -60,8 +60,9 @@ other package versions.
   8621 (shop), 8622 (ERP), 8623 (shop variant), 8624 (Checkout mock), 8625 (Mailpit), 8626 and
   8627 (MCP Inspector), 8628 (S3Mock). `bin/demo.sh up` refuses to start when another container
   or any other process holds one of them.
-- **Secrets.** Generated per stand by `bin/demo.sh` into `secrets/` (gitignored), written once
-  and passed to containers as compose secrets (`*_FILE` variables), never as plain environment
+- **Secrets.** Generated per stand by `bin/demo.sh` into `secrets/` (gitignored;
+  `secrets/projects/<project>/` for a second compose project, `DEMO_SECRETS_DIR` in
+  `compose.yaml`), written once and passed to containers as compose secrets (`*_FILE` variables), never as plain environment
   values. Payment keys are fakes accepted only by the mock (`sk_test_demo...`, `whsec_demo...`).
   Paid APIs (aIMage, aDataForSeo) run against local mocks. Nothing secret and no real key is ever
   committed.
