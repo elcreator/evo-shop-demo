@@ -73,7 +73,8 @@ other package versions.
   only).
 - **Demo-only settings** are written by `docker/evo/entrypoint.sh` into
   `core/custom/config/cms/settings/` and commented as such. Here: aFina's delivery backoff is
-  5 s doubling up to 60 s with 30 attempts (defaults 30 s, 6 h, 8); aFina's sCommerce return
+  5 s doubling up to 60 s with 30 attempts (defaults 30 s, 6 h, 8) and a paused consumer probes
+  every minute (default 5); aFina's sCommerce return
   URLs point at the storefront's thank-you and pay pages, with the published site URL; aDolibarr's
   main currency is EUR (the API key needs no admin read) and `GIFT-*` are voucher SKUs; aVoucher's
   gift card SKUs and "pay the rest" page; the test customers; aSocialAuth with placeholder Google

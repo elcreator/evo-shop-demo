@@ -3,18 +3,21 @@
 {block content}
 {var $shop = app('EvoShopDemo\Storefront')}
 {var $order = $shop->lastOrder()}
+{* aFina's latest payment of the order: processing once the customer submitted it (a SEPA mandate). *}
+{var $stage = $order ? ($shop->payment($order['identifier'])['pending_stage'] ?? null) : null}
 {if !$order}
     <header class="pagehead"><h1>Thank you</h1></header>
     <p>There is no order in this session. <a href="/">Back to the shop</a></p>
 {else}
 <header class="pagehead">
     <h1>{if $order['paid']}Thank you, your order is paid{else}Thank you, your order is placed{/if}</h1>
-    <p class="lead">Order {$order['number']}.{if $order['pending']} If you submitted the SEPA Direct Debit, your bank is confirming it and this page shows the order as paid once it has; pay with another method only if you did not.{/if}</p>
+    <p class="lead">Order {$order['number']}.{if $stage === 'processing'} Your payment is on its way: your bank is confirming it, and this page shows the order as paid once it has.{elseif $stage === 'awaiting_customer'} The payment was not completed yet.{/if}</p>
 </header>
 {if !$order['paid'] && $order['paymentMessage']}
     <p class="notice notice--warn" data-payment-message>The payment could not be started: {$order['paymentMessage']}{if $order['paymentCode']} ({$order['paymentCode']}){/if}</p>
 {/if}
-{if !$order['paid'] && $order['outstanding'] > 0}
+{* No second payment while the first one is on its way. *}
+{if !$order['paid'] && $order['outstanding'] > 0 && $stage !== 'processing'}
     <p><a class="button button--ghost" href="{$shop->url('pay')}?order={$order['identifier']}">Pay {$order['outstandingText']} with another method</a></p>
 {/if}
 {* Gift card codes of this order (aVoucher): issued once the payment is captured; uncached, personal. *}

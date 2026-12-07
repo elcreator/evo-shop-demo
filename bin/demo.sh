@@ -12,7 +12,7 @@
 #
 # Scenario commands (docs/scenarios/):
 #   bin/demo.sh order [--items SKU:QTY,...] [--delivery courier|pickup] [--method card|sepa_debit|giftcard]
-#                     [--giftcard CODE] [--promo CODE] [--guest] [--no-wait]
+#                     [--giftcard CODE] [--promo CODE] [--guest] [--no-wait] [--unpaid]
 #   bin/demo.sh pay ORDER        the storefront pay page of an order that still owes money
 #   bin/demo.sh replay ORDER     re-post the order's last Stripe webhook (same bytes, new signature)
 #   bin/demo.sh status ORDER     payment, ledger, deliveries and the Dolibarr order of ORDER

@@ -2,6 +2,7 @@
 
 namespace EvoShopDemo;
 
+use Elcreator\aFina\SCommerce\Payments\CheckoutPayments;
 use Illuminate\Support\Facades\DB;
 use Seiger\sCommerce\Facades\sCart;
 use Seiger\sCommerce\Facades\sCheckout;
@@ -18,8 +19,8 @@ use Seiger\sCommerce\Services\OrderReferenceFormatter;
  */
 final class Storefront
 {
-    /** Delivery fields the checkout sends for a courier order, copied from the customer's address. */
-    public const DELIVERY_ADDRESS = ['address', 'city', 'zip', 'country'];
+    /** Flat delivery fields of a courier order (the courier has no field of its own for them), from the customer's address. */
+    public const DELIVERY_ADDRESS = ['zip', 'country'];
 
     /** Pages of the storefront by alias, created by the seed. */
     public function url(string $alias): string
@@ -218,11 +219,21 @@ final class Storefront
             'discount' => is_array($promo) && isset($promo['total']) ? $this->money((float) $promo['total'] / (($promo['minor'] ?? false) ? 100 : 1)) : null,
             'test' => ($order->meta['integration']['environment'] ?? 'live') === 'test',
             'paymentMessage' => (string) ($order->payment_info['message'] ?? ''),
-            // An open SEPA payment: aFina keeps it pending both before and after the mandate is submitted.
-            'pending' => DB::table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $order->id)
-                ->where('method_code', 'sepa_debit')->where('status', 'pending')->exists(),
             'paymentCode' => (string) ($order->payment_info['error_code'] ?? ''),
         ];
+    }
+
+    /**
+     * The order's latest aFina payment for the thank-you page (status and pending_stage: a submitted
+     * SEPA debit is `processing`, a payment page left before the end `awaiting_customer`), or null.
+     *
+     * @return array{payment_id: string, method: string, kind: string, status: string, pending_stage: ?string}|null
+     */
+    public function payment(string $identifier): ?array
+    {
+        $payments = CheckoutPayments::class;
+
+        return $identifier !== '' && app()->bound($payments) ? app($payments)->orderPayment($identifier) : null;
     }
 
     /** An order for its pay page, by its identifier (the capability sCommerce's own pay links use). */
