@@ -154,8 +154,8 @@ flowchart LR
    sales order (`ref_ext` `evo:default:order:<id>`).
 
 Failures are retried with backoff and never produce a second order. While Dolibarr is down the
-export consumer pauses instead of spending attempts and resumes after a successful probe: see the
-scenarios.
+export consumer pauses, for free however long the outage lasts, and resumes as soon as a probe
+gets an answer from Dolibarr: see the scenarios.
 
 ## What the seed creates
 
