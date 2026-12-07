@@ -6,7 +6,8 @@
   their facts, and the consumers.
 
 The manager can repair what is broken (save a mapping, redeliver, pause history). They cannot
-move money: no refund and no capture is offered.
+move money: the module offers no refund and no capture, and the shop manager gets no **Refund**
+button on the order screen either. Refunds are the admin's ([scenario 15](15-card-and-sepa-refunds.md)).
 
 **Needs:** a running stand. Sign-ins: `bin/demo.sh credentials`, lines `shop manager` and
 `admin`. Manager pages carry a per-session token, so follow the clicks; do not bookmark the
@@ -104,9 +105,9 @@ URLs.
    The refused guest order (filter *Order* `5`) reads
    `12.90 EUR · failed`, `stripe · live · final · card`, `Failed: invalid_return_url (create)`.
 
-   **No refund or capture is offered.** The tab has no button or form apart from **Filter**, for
-   the shop manager and for `admin` alike. The order page in **Commerce** has no refund or
-   capture button either.
+   **No refund or capture is offered here.** The tab has no button or form apart from **Filter**,
+   for the shop manager and for `admin` alike. Refunds start on the order page in **Commerce**,
+   where only `admin` has a **Refund** button ([scenario 15](15-card-and-sepa-refunds.md)).
 
 8. **Consumers.** One block per consumer, with the events it receives, its environment, its
    counts and two lanes:
@@ -134,7 +135,8 @@ the manager:
 | | `admin` (Administrator) | `manager` (Shop manager) |
 |---|---|---|
 | aFina permissions (role rows) | `afina_view`, `afina_manage` | `afina_view`, `afina_manage` |
-| `afina_refund`, `afina_capture` | not assigned to any role | not assigned |
+| `afina_refund` | assigned by the seed | not assigned |
+| `afina_capture` | not assigned | not assigned |
 | sCommerce money permissions | capture, refund, cancel, record | `scommerce_payment_record` only |
 | **Commerce** tabs | Dashboard, Orders, Products, Attributes, Reviews, Payments, Deliveries, Settings | the same without **Settings** |
 | Menus the shop manager lacks | | Extras, Backup, API Hub Manager, MCP settings, Manage Modules, Manage Categories, Plugins, Snippets, Template Variables, Roles, Permissions |
@@ -150,4 +152,6 @@ modules aFina, Commerce, aMount, aDataForSeo, AIMage and Documentation, and **MC
 - Repairs act on the same records as the scenario commands. A mapping saved here retries the
   deliveries that failed on it, just like `bin/demo.sh map` in scenario 4.
 - Money actions are separate permissions (`afina_refund`, `afina_capture`). The module offers
-  none of them, and the stand gives them to no role.
+  none of them. aFina gives them to no role by itself; the stand's seed gives `afina_refund` to
+  the Administrator role, for the **Refund** button on the order screen, and `afina_capture` to
+  no role.

@@ -126,7 +126,7 @@ Passwords and tokens are generated per stand into `secrets/` (gitignored; a seco
 
 **Users.** `admin` is the EVO administrator. `manager` has the role *Shop manager*: the
 manager, sCommerce, and aFina's `afina_view` and `afina_manage` permissions, but no money
-actions (no refunds, no captures). Jana is a registered customer marked as a **trusted test
+actions (no refunds, no captures). Refunds are the admin's, on the order screen. Jana is a registered customer marked as a **trusted test
 customer**: her orders are test orders, paid on the Stripe mock. A guest checkout is a live
 order, and it is refused before anything leaves the stand: aFinaStripe requires `https` return URLs
 for live payments (the stand runs on `http://localhost`), and the live key is a fake anyway.
@@ -215,7 +215,7 @@ gets an answer from Dolibarr: see the scenarios.
 | Users | `admin`, `manager` (Shop manager), customer Jana (trusted test customer), guest Peter |
 | Dolibarr | a warehouse with stock, the products by ref, services `SHIPPING`, `ADJUSTMENT`, `GIFT-ADVANCE` (gift card liability, 0 % VAT), payment type `GIFT` (Gift card) |
 | aFina | Stripe test and live connections (fake keys), Dolibarr test connection; mappings `payment_method` card -> CB, sepa_debit -> PRE, giftcard -> GIFT; `shipping_method` courier -> TRANS, pickup -> CATCH; `tax_rate` SK and `*` -> 20 %; `warehouse` default; `voucher_product` * -> GIFT-ADVANCE |
-| Orders | through the storefront, like a browser: `HOME-1001` card (Jana); `HOME-1002` candle + gift card 50, card, code mailed; `HOME-1003` blanket with `HOME10` and that gift card, the rest by card; `HOME-1004` SEPA; `HOME-1005` guest, refused (live) |
+| Orders | through the storefront, like a browser: `HOME-1001` card (Jana); `HOME-1002` candle + gift card 50, card, code mailed; `HOME-1003` blanket with `HOME10` and that gift card, the rest by card; `HOME-1004` SEPA; `HOME-1005` guest, refused (live); then a card order refunded in two steps and cancelled, and a SEPA order with a 24.00 refund the bank confirmed |
 | Extras | eMCP tokens and the Inspector catalogue; aMount S3 copy of the photos; aDataForSeo demo project; aEvoAST index of the stand's code (parsed and merged into `core/storage/ast`, `AST_OUTPUT_PATH`) |
 
 ## Scenarios
@@ -236,12 +236,13 @@ gets an answer from Dolibarr: see the scenarios.
 | 12 | [The aFina manager module](docs/scenarios/12-afina-manager-module.md) |
 | 13 | [AI agents over MCP](docs/scenarios/13-mcp-agents.md) |
 | 14 | [Cancelled and refunded order: cancelled in Dolibarr](docs/scenarios/14-cancelled-refunded-order.md) |
+| 15 | [Card and SEPA refunds from the order screen](docs/scenarios/15-card-and-sepa-refunds.md) |
 
 ## Mocks
 
 | Real thing | On the stand |
 |---|---|
-| Stripe API and Checkout | `stripe/stripe-mock` behind a small Checkout mock (`docker/stripe-checkout`): a pay page, the session state stripe-mock lacks, and signed webhooks. Until the shop answers a webhook with 200 the customer stays on the pay page, which offers **Resend webhook** (the same event, as Stripe's retries). aFinaStripe sends test-key calls there through `AFINA_STRIPE_API_BASE`. |
+| Stripe API and Checkout | `stripe/stripe-mock` behind a small Checkout mock (`docker/stripe-checkout`): a pay page, the session state stripe-mock lacks, and signed webhooks. Until the shop answers a webhook with 200 the customer stays on the pay page, which offers **Resend webhook** (the same event, as Stripe's retries). Its Refunds API keeps each refund, answers a repeated `Idempotency-Key` with the first refund and posts signed refund webhooks; a SEPA refund stays pending until **Bank confirms the refund**. aFinaStripe sends test-key calls there through `AFINA_STRIPE_API_BASE`. |
 | Mail | Mailpit |
 | S3 | S3Mock |
 | ai.artur.work (aIMage) | **local mock** gateway (`docker/aimage-mock`), key `mock-demo-key` |
@@ -298,7 +299,7 @@ DEMO_INSPECTOR_SANDBOX_PORT=8727 DEMO_S3_PORT=8728 bin/demo.sh up
 nightly and by hand:
 
 - a fast job: `shellcheck bin/demo.sh`, `docker compose config`, the links of README and docs,
-  `sources.lock`, the Checkout mock's webhook resend test and the stand package's unit tests;
+  `sources.lock`, the Checkout mock's tests (webhook resend, refunds) and the stand package's unit tests;
 - the stand job: `bin/demo.sh up` from a clean checkout on `ubuntu-latest` (PACKAGES=github),
   `bin/demo.sh verify`, then `bin/demo.sh e2e`. On a failure it uploads the compose logs and the
   `verify` output as the artifact `stand-logs`.
