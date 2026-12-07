@@ -110,8 +110,13 @@ services:
   # ---- Mail catcher: every mail of the shop (gift cards, order mails) lands here (:8625).
   mailpit:
     image: axllent/mailpit:v1.27
+    environment:
+      # On a volume, so the mailed gift card codes that verify checks survive a Docker restart.
+      MP_DATABASE: /data/mailpit.db
     ports:
       - "127.0.0.1:${DEMO_MAILPIT_PORT:-8625}:8025"
+    volumes:
+      - mailpit-data:/data
 
   # ---- S3-compatible storage for aMount (bucket evo-shop), API on :8628.
   s3:
@@ -386,6 +391,7 @@ volumes:
   inspector-home:
   stripe-checkout-data:
   s3-data:
+  mailpit-data:
   evo-nosc-dbdata:
   evo-nosc-custom:
   dolibarr-dbdata:
