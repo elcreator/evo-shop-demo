@@ -75,9 +75,10 @@
             location.reload();
         });
     });
+    // One line only (one towel colour): the stand's route, as sCommerce's remove-from-cart drops every colour.
     document.querySelectorAll('[data-remove]').forEach((button) => {
         button.addEventListener('click', async () => {
-            await post('/scommerce/remove-from-cart', { productId: button.dataset.remove });
+            await post('/shop/cart/remove-line', { product: button.dataset.remove, option: button.dataset.optionId || 0 });
             location.reload();
         });
     });

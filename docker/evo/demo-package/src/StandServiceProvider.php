@@ -15,7 +15,8 @@ use Illuminate\Support\ServiceProvider;
  *   customers (Jana) as test orders, with her address as the only order mail recipient;
  * - towel colours: cart option ids of a product become variant SKUs (`sCommerce.ResolveLineIdentity`);
  * - the courier's zip and country as flat delivery fields (`sCommerce.CheckoutValidationRules`);
- * - the Storefront helper the Latte templates call, and a sign-out link for customers.
+ * - the Storefront helper the Latte templates call, and a sign-out link for customers;
+ * - removing a single cart line (one towel colour): `POST shop/cart/remove-line` (CartLines).
  */
 final class StandServiceProvider extends ServiceProvider
 {
@@ -32,6 +33,12 @@ final class StandServiceProvider extends ServiceProvider
             }
 
             return redirect('/');
+        });
+
+        Route::middleware('web')->post('shop/cart/remove-line', static function () {
+            $result = CartLines::remove(request()->integer('product'), request()->integer('option'));
+
+            return response()->json($result, $result['success'] ? 200 : 422);
         });
 
         Event::listen('sCommerce.ResolveCheckoutContext', static function (array $payload): void {
