@@ -110,7 +110,8 @@ PHP
     cat > "$settings/aSocialAuth.php" <<'PHP'
 <?php
 // Written by the demo entrypoint. Password sign-in for customers; the Google button shows with
-// placeholder keys and stops at Google's consent screen (no OAuth app on a local stand).
+// placeholder keys and reaches Google's authorization endpoint, which refuses the unknown client
+// (no OAuth app on a local stand).
 $c = require '/var/www/html/core/vendor/elcreator/asocialauth/config/aSocialAuth.php';
 $c['enable'] = true;
 $c['context'] = 'web';
@@ -149,7 +150,8 @@ fi
 chown -R www-data:www-data "$CORE/custom" "$CORE/storage" "$CORE/config" "$SITE/assets"
 
 rm -f "$CORE/storage/cache/env.php"
-(cd "$CORE" && as_www "php artisan package:discover" | tail -n 2)
+# Quiet: its provider list would land in every bin/demo.sh command's output.
+(cd "$CORE" && as_www "php artisan package:discover" >/dev/null)
 
 if [ "$ROLE" = web ]; then
     log "publishing package assets and migrating"

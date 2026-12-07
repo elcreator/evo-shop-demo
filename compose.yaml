@@ -40,6 +40,8 @@ x-evo: &evo
     EVO_ADMIN_PASSWORD_FILE: /run/secrets/evo_admin_password
     AFINA_SECRET_FILE: /run/secrets/afina_secret
     EVO_PUBLIC_URL: http://localhost:${DEMO_SHOP_PORT:-8621}
+    # The site's links (mails from the worker included) carry the published host and port.
+    EVO_SITE_HOSTNAMES: localhost:${DEMO_SHOP_PORT:-8621}
     SHOP_PORT: ${DEMO_SHOP_PORT:-8621}
     # aFinaStripe sends test-key calls here instead of api.stripe.com (never for live keys): the
     # local Checkout mock, which proxies the API to stripe-mock and serves the pay page.
@@ -265,6 +267,7 @@ services:
       <<: *evo-env
       EVO_DB_HOST: evo-nosc-db
       EVO_PUBLIC_URL: http://localhost:${DEMO_SHOP_NOSC_PORT:-8623}
+      EVO_SITE_HOSTNAMES: localhost:${DEMO_SHOP_NOSC_PORT:-8623}
       SHOP_PORT: ${DEMO_SHOP_NOSC_PORT:-8623}
     volumes:
       - evo-nosc-custom:/var/www/html/core/custom

@@ -149,6 +149,18 @@ verify_urls() {
     check_url "cart" "$shop/cart/" "Your cart"
     check_url "checkout" "$shop/checkout/" "Checkout"
     check_url "sign in" "$shop/login/" "password"
+    check_url "Google sign-in button" "$shop/login/" "/asocialauth/google"
+    # The OAuth boundary: the button leads to Google's authorization endpoint with the placeholder client.
+    local google
+    google="$(curl -sS -m 30 -D - "$shop/asocialauth/google/?return=%2Faccount%2F" 2>&1 | tr -d '\r' | grep -iE '^(HTTP/|location:)' || true)"
+    if grep -q ' 302' <<<"$google" && grep -qi '^location: https://accounts.google.com/o/oauth2/.*client_id=demo-client-id' <<<"$google"; then
+        printf '  ok    %-22s %s
+' "Google sign-in" "302 to accounts.google.com (placeholder client id)"
+    else
+        printf '  FAIL  %-22s %s
+' "Google sign-in" "${google:-no answer}"
+        url_failures=$((url_failures + 1))
+    fi
     check_url "manager" "$shop/manager/" "Evolution"
     check_url "terminal (no password)" "$shop/term/" "HTTP 401"
     check_url "terminal" "$shop/term/" "ttyd" -u "term:$(cat "$secrets/term_password")"
