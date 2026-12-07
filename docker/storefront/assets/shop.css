@@ -1,0 +1,168 @@
+/* Hearth & Co. storefront of evo-shop-demo. Plain CSS, no build step. */
+:root {
+    --ink: #2b2723;
+    --muted: #6f665d;
+    --paper: #fbf8f3;
+    --card: #ffffff;
+    --line: #e7dfd4;
+    --accent: #8a5a3b;
+    --accent-dark: #6d4329;
+    --sage: #7d8f6e;
+    --warn: #9a3d22;
+    --radius: 10px;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 var(--sans); }
+a { color: var(--accent-dark); }
+img { max-width: 100%; height: auto; display: block; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 600; line-height: 1.2; }
+h1 { font-size: clamp(1.9rem, 3vw, 2.6rem); margin: .2em 0 .3em; }
+h2 { font-size: 1.5rem; }
+.wrap { width: min(1160px, 92vw); margin: 0 auto; }
+.main { padding: 28px 0 64px; min-height: 60vh; }
+
+.testbar { background: #3b4a33; color: #f1f4ec; text-align: center; font-size: .9rem; padding: 6px 12px; }
+.masthead { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.masthead__row { display: flex; align-items: center; gap: 28px; min-height: 68px; }
+.brand { font-family: var(--serif); font-size: 1.45rem; text-decoration: none; color: var(--ink); white-space: nowrap; }
+.brand__mark { color: var(--accent); }
+.nav { display: flex; gap: 22px; flex: 1; }
+.nav a { text-decoration: none; color: var(--muted); padding: 4px 0; border-bottom: 2px solid transparent; }
+.nav a:hover, .nav a.is-active { color: var(--ink); border-color: var(--accent); }
+.masthead__tools { display: flex; gap: 18px; align-items: center; }
+.tool { text-decoration: none; color: var(--ink); }
+.badge { display: inline-block; min-width: 1.5em; padding: 0 .4em; border-radius: 99px; background: var(--accent); color: #fff; font-size: .8rem; text-align: center; }
+
+.hero { display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: center; padding: 24px 0 8px; }
+.hero__image { border-radius: 18px; }
+.eyebrow { text-transform: uppercase; letter-spacing: .14em; font-size: .78rem; color: var(--sage); margin: 0; }
+.section { margin-top: 48px; }
+.rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }
+.room { display: block; padding: 26px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--line); text-decoration: none; color: var(--ink); }
+.room:hover { border-color: var(--accent); }
+.room__title { display: block; font-family: var(--serif); font-size: 1.35rem; }
+.room__intro { color: var(--muted); font-size: .95rem; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 22px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.card__media { display: block; position: relative; aspect-ratio: 1; background: #f1ebe2; }
+.card__media img { width: 100%; height: 100%; object-fit: cover; }
+.card__body { padding: 12px 16px 16px; }
+.card__title { font-size: 1.05rem; margin: 0 0 4px; font-family: var(--sans); font-weight: 600; }
+.card__title a { color: var(--ink); text-decoration: none; }
+.card__price { margin: 0; color: var(--muted); }
+.tag { display: inline-block; font-size: .75rem; padding: 2px 8px; border-radius: 99px; background: #efe6da; color: var(--accent-dark); }
+.tag--gift { background: #e3ebdc; color: #3b4a33; }
+.card__media .tag { position: absolute; left: 10px; top: 10px; }
+
+.pagehead { margin-bottom: 24px; }
+.crumbs { color: var(--muted); font-size: .9rem; margin: 0; }
+.crumbs a { color: var(--muted); }
+.lead { color: var(--muted); font-size: 1.08rem; }
+
+.product { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+.product__image { border-radius: 14px; background: #f1ebe2; aspect-ratio: 1; object-fit: cover; width: 100%; }
+.thumbs { display: flex; gap: 10px; margin-top: 12px; }
+.thumb { border: 1px solid var(--line); border-radius: 8px; padding: 0; background: none; cursor: pointer; overflow: hidden; }
+.product__price { font-size: 1.6rem; font-family: var(--serif); margin: .2em 0; }
+.buy { display: grid; gap: 16px; margin: 22px 0; max-width: 380px; }
+.swatches { border: 0; padding: 0; margin: 0; display: flex; gap: 10px; flex-wrap: wrap; }
+.swatches legend { font-weight: 600; margin-bottom: 6px; }
+.swatch { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 99px; padding: 6px 12px 6px 6px; cursor: pointer; background: var(--card); }
+.swatch input { position: absolute; opacity: 0; }
+.swatch__dot { width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(0,0,0,.15); }
+.swatch:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.qty input { width: 80px; margin-left: 8px; }
+.sku { color: var(--muted); font-size: .85rem; }
+
+.button { display: inline-block; padding: 12px 22px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: 600 1rem var(--sans); text-decoration: none; cursor: pointer; }
+.button:hover { background: var(--accent-dark); }
+.button--ghost { background: transparent; color: var(--accent-dark); }
+.button--wide { width: 100%; }
+.link { background: none; border: 0; color: var(--accent-dark); cursor: pointer; text-decoration: underline; padding: 0; font: inherit; }
+
+.lines { width: 100%; border-collapse: collapse; background: var(--card); border-radius: var(--radius); overflow: hidden; }
+.lines th, .lines td { padding: 12px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.lines .num { text-align: right; }
+.lines__product { display: flex; gap: 12px; align-items: center; }
+.lines__product img { border-radius: 6px; }
+.lines small { display: block; color: var(--muted); }
+.qty-input { width: 64px; }
+.actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 18px; }
+
+.checkout { display: grid; grid-template-columns: 1.4fr 1fr; gap: 36px; align-items: start; }
+.checkout__form fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin: 0 0 18px; background: var(--card); }
+.checkout__form legend { font-weight: 600; padding: 0 6px; }
+.checkout__form label { display: block; margin-bottom: 10px; font-size: .92rem; color: var(--muted); }
+input, textarea, select { font: inherit; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px; background: #fff; width: 100%; color: var(--ink); }
+.swatch input, .method input { width: auto; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.checkout__summary { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; position: sticky; top: 90px; }
+.summary { list-style: none; padding: 0; margin: 0; }
+.summary li, .payments li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.summary small { color: var(--muted); }
+.summary__total { display: flex; justify-content: space-between; font-size: 1.1rem; margin: 12px 0; }
+.note { color: var(--muted); font-size: .9rem; }
+
+/* Payment and delivery methods as cards (shop-payment-methods.latte). */
+.methods { display: grid; gap: 10px; }
+.method { display: flex !important; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; cursor: pointer; color: var(--ink) !important; margin: 0 0 10px !important; }
+.method:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.method__text { flex: 1; display: grid; }
+.method__text small { color: var(--muted); }
+.method__brand { font-size: .8rem; color: var(--muted); }
+.method__icon { width: 38px; height: 26px; border-radius: 5px; background: #efe6da center / 70% no-repeat; flex: none; }
+.method__icon--card { background-color: #1a1f71; background-image: url("icons/card.svg"); }
+.method__icon--sepa_debit { background-color: #10298e; background-image: url("icons/sepa.svg"); }
+.method__icon--giftcard, .method__icon--avoucher { background-color: #3b4a33; background-image: url("icons/gift.svg"); }
+.method__icon--bank_invoice, .method__icon--cash { background-color: #6f665d; background-image: url("icons/bank.svg"); }
+.method--button { width: 100%; text-align: left; font: inherit; }
+.method--button:hover { border-color: var(--accent); }
+.paylist { display: grid; gap: 10px; max-width: 520px; margin: 18px 0; }
+
+.order { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 22px; margin: 18px 0; }
+.order__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.order__head h2 { margin: 0; }
+.order__status { margin: 0; color: var(--warn); font-weight: 600; }
+.order__status.is-paid { color: var(--sage); }
+.notice { background: #eef2ea; border: 1px solid #d5dfcc; border-radius: var(--radius); padding: 12px 16px; }
+.notice--warn { background: #fbefe9; border-color: #efcfc1; color: var(--warn); }
+.form-error { color: var(--warn); font-weight: 600; }
+.empty { font-size: 1.1rem; }
+
+/* aVoucher snippets: gift card codes, the gift card and promo code fields. */
+.avoucher-codes { background: #eef2ea; border: 1px solid #d5dfcc; border-radius: var(--radius); padding: 16px 20px; margin: 18px 0; }
+.avoucher-codes__title { margin-top: 0; font-size: 1.2rem; }
+.avoucher-codes__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.avoucher-codes__item { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; background: #fff; border-radius: 8px; padding: 10px 14px; }
+.avoucher-codes__code { font: 600 1.15rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; }
+.avoucher-codes__amount, .avoucher-codes__balance, .avoucher-codes__expiry { color: var(--muted); font-size: .9rem; }
+.avoucher-codes__test { font-size: .75rem; background: #efe6da; border-radius: 99px; padding: 1px 8px; }
+.avoucher-giftcard form, .avoucher-promo form { display: flex; gap: 8px; align-items: end; margin: 6px 0; }
+.avoucher-giftcard label, .avoucher-promo label { flex: 1; font-size: .9rem; color: var(--muted); }
+.avoucher-giftcard button, .avoucher-promo button { padding: 9px 14px; border-radius: 7px; border: 1px solid var(--accent); background: #fff; color: var(--accent-dark); cursor: pointer; font: 600 .95rem var(--sans); }
+.avoucher-giftcard__cards, .avoucher-promo__codes { list-style: none; padding: 0; margin: 6px 0; }
+.avoucher-giftcard__card, .avoucher-promo__code { display: flex; justify-content: space-between; gap: 8px; align-items: center; background: #f6f2ec; border-radius: 7px; padding: 6px 10px; margin-bottom: 6px; }
+.avoucher-giftcard__card form, .avoucher-promo__code form { margin: 0; }
+.avoucher-giftcard__message, .avoucher-promo__message { font-size: .9rem; margin: 4px 0; }
+.avoucher-giftcard__message--error, .avoucher-promo__message--error { color: var(--warn); }
+.avoucher-giftcard__message--ok, .avoucher-promo__message--ok { color: #3b4a33; }
+.avoucher-giftcard__hint, .avoucher-promo__hint, .avoucher-promo__discount { font-size: .85rem; color: var(--muted); }
+
+.login { max-width: 460px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+.login input { margin-bottom: 10px; }
+.login button { padding: 10px 18px; border-radius: 8px; }
+
+.prose { max-width: 62ch; }
+.footer { border-top: 1px solid var(--line); background: #f3eee6; color: var(--muted); font-size: .9rem; }
+.footer__row { padding: 24px 0; }
+.footer__small { font-size: .8rem; }
+.toast { position: fixed; right: 20px; bottom: 20px; background: var(--ink); color: #fff; padding: 12px 18px; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
+
+@media (max-width: 820px) {
+    .hero, .product, .checkout { grid-template-columns: 1fr; }
+    .nav { display: none; }
+    .row { grid-template-columns: 1fr; }
+}

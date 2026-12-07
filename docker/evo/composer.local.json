@@ -1,17 +1,125 @@
 {
     "name": "evolutioncms/custom",
-    "description": "evo-shop-demo, PACKAGES=local: the elcreator packages come from the working copies copied to /packages (paths are relative to core/custom)",
+    "description": "evo-shop-demo, PACKAGES=local: the a* packages, eMCP, sSeo and sGallery come from the checkouts copied to /packages (paths are relative to core/custom)",
     "minimum-stability": "dev",
     "prefer-stable": true,
     "repositories": [
-        {"type": "path", "url": "../../../../../packages/aFina", "options": {"symlink": false}},
-        {"type": "path", "url": "../../../../../packages/aFinaStripe", "options": {"symlink": false}},
-        {"type": "path", "url": "../../../../../packages/aDolibarr", "options": {"symlink": false}}
+        {
+            "type": "path",
+            "url": "../../../../../packages/aFina",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aFinaStripe",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aDolibarr",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aVoucher",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aLatteX",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aSocialAuth",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aIMage",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aDataForSeo",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aMount",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aEvoAST",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/eMCP",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/sSeo",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/sGallery",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/demo-stand",
+            "options": {
+                "symlink": false
+            }
+        }
     ],
     "require": {
         "seiger/scommerce": "^1.4.2",
+        "seiger/sgallery": "^1.5",
+        "seiger/sseo": "*",
         "elcreator/afina": "*@dev",
         "elcreator/afinastripe": "*@dev",
-        "elcreator/adolibarr": "*@dev"
+        "elcreator/adolibarr": "*@dev",
+        "elcreator/avoucher": "*@dev",
+        "elcreator/alattex": "*@dev",
+        "elcreator/asocialauth": "*@dev",
+        "elcreator/aimage": "*@dev",
+        "elcreator/adataforseo": "*@dev",
+        "elcreator/amount": "*@dev",
+        "elcreator/aevoast": "*@dev",
+        "evolution-cms/emcp": "*@dev",
+        "evo-shop-demo/stand": "*@dev",
+        "league/flysystem-aws-s3-v3": "^3.10",
+        "spatie/image": "^3"
     }
 }

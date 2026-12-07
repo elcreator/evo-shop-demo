@@ -1,12 +1,34 @@
 {
     "name": "evolutioncms/custom",
-    "description": "evo-shop-demo, PACKAGES=packagist: every package comes from Packagist; pin the versions you want to show here",
+    "description": "evo-shop-demo, PACKAGES=packagist: every package comes from Packagist; pin the versions you want to show here. The stand's own glue (demo-stand) stays a path package.",
     "minimum-stability": "dev",
     "prefer-stable": true,
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../../../../../packages/demo-stand",
+            "options": {
+                "symlink": false
+            }
+        }
+    ],
     "require": {
         "seiger/scommerce": "^1.4.2",
+        "seiger/sgallery": "^1.5",
+        "seiger/sseo": "*",
         "elcreator/afina": "*",
         "elcreator/afinastripe": "*",
-        "elcreator/adolibarr": "*"
+        "elcreator/adolibarr": "*",
+        "elcreator/avoucher": "*",
+        "elcreator/alattex": "*",
+        "elcreator/asocialauth": "*",
+        "elcreator/aimage": "*",
+        "elcreator/adataforseo": "*",
+        "elcreator/amount": "*",
+        "elcreator/aevoast": "*",
+        "evolution-cms/emcp": "*",
+        "evo-shop-demo/stand": "*@dev",
+        "league/flysystem-aws-s3-v3": "^3.10",
+        "spatie/image": "^3"
     }
 }

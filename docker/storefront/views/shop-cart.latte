@@ -1,0 +1,28 @@
+{layout 'shop-base.latte'}
+{block bodyClass}page page--cart{/block}
+{block content}
+{var $shop = app('EvoShopDemo\Storefront')}
+{var $cart = $shop->cart()}
+<header class="pagehead"><h1>Your cart</h1></header>
+{if !$cart['items']}
+    <p class="empty">Your cart is empty. <a href="/">Continue shopping</a></p>
+{else}
+<table class="lines">
+    <thead><tr><th>Product</th><th>Price</th><th>Qty</th><th class="num">Total</th><th></th></tr></thead>
+    <tbody>
+    {foreach $cart['items'] as $item}
+        <tr>
+            <td class="lines__product"><img src="{$item['cover']}" alt="" width="56" height="56">
+                <span><a href="{$item['link']}">{$item['title']}</a>{if $item['variant']}<small>Colour: {$item['variant']}</small>{/if}<small>{$item['sku']}</small></span></td>
+            <td>{$item['price']}</td>
+            <td><input class="qty-input" type="number" min="1" max="20" value="{$item['quantity']}" data-qty data-product-id="{$item['id']}" data-option-id="{$item['optionId']}" aria-label="Quantity"></td>
+            <td class="num">{$item['sum']}</td>
+            <td><button type="button" class="link" data-remove="{$item['id']}">Remove</button></td>
+        </tr>
+    {/foreach}
+    </tbody>
+    <tfoot><tr><th colspan="3">Total incl. VAT</th><th class="num" data-cart-total>{$cart['total']}</th><th></th></tr></tfoot>
+</table>
+<p class="actions"><a class="button button--ghost" href="/">Continue shopping</a> <a class="button" href="{$shop->url('checkout')}">Checkout</a></p>
+{/if}
+{/block}

@@ -1,0 +1,23 @@
+{* An order: lines, delivery, discount, payments of the sCommerce ledger and what is still due. *}
+<section class="order">
+    <header class="order__head">
+        <h2>Order {$order['number']}{if $order['test']} <span class="tag">TEST</span>{/if}</h2>
+        <p class="order__status {if $order['paid']}is-paid{/if}">{if $order['paid']}Paid{elseif $order['payments']}Partly paid, {$order['outstandingText']} to pay{else}Awaiting payment{/if}</p>
+    </header>
+    <ul class="summary">
+        {foreach $order['lines'] as $line}
+            <li><span>{$line['quantity']} × {$line['title']} <small>{$line['sku']}</small></span><span>{$line['sum']}</span></li>
+        {/foreach}
+        {if $order['delivery']}<li><span>Delivery: {$order['delivery']}</span><span>{$order['deliveryCost'] ?? 'free'}</span></li>{/if}
+        {if $order['discount']}<li><span>Promo discount</span><span>−{$order['discount']}</span></li>{/if}
+    </ul>
+    <p class="summary__total"><span>Total</span><strong>{$order['total']}</strong></p>
+    {if $order['payments']}
+        <h3>Payments</h3>
+        <ul class="payments">
+            {foreach $order['payments'] as $payment}
+                <li><span>{$payment['provider']}</span><span>{$payment['status']}</span><span>{$payment['amount']}</span></li>
+            {/foreach}
+        </ul>
+    {/if}
+</section>

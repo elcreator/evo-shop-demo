@@ -1,36 +1,61 @@
-# The demo's EVO image: Evolution CMS 3.5.x on PHP 8.4 + Apache with sCommerce (Packagist),
-# aFina, aFinaStripe and aDolibarr. The CMS tree and the three elcreator packages come in as
-# named build contexts (compose.yaml, paths from .env). Composer runs here, in the image,
-# never in those checkouts. The site is installed on MariaDB at first start (entrypoint.sh).
+# The demo's EVO image: Evolution CMS 3.5.x on PHP 8.4 + Apache with sCommerce (Packagist) and the
+# open a* stack. The CMS tree and the packages come in as named build contexts (compose.yaml, paths
+# from .env). Composer runs here, in the image, never in those checkouts. The site is installed on
+# MariaDB at first start (entrypoint.sh).
 FROM php:8.4-apache-bookworm
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git unzip curl mariadb-client libzip-dev libpng-dev libjpeg-dev libfreetype6-dev libicu-dev \
-    && docker-php-ext-configure gd --with-jpeg --with-freetype \
+        git unzip curl jq mariadb-client libzip-dev libpng-dev libjpeg-dev libwebp-dev libfreetype6-dev libicu-dev \
+    && docker-php-ext-configure gd --with-jpeg --with-webp --with-freetype \
     && docker-php-ext-install -j"$(nproc)" gd zip intl opcache pdo_mysql bcmath exif \
-    && a2enmod rewrite \
+    && a2enmod rewrite headers proxy proxy_http proxy_wstunnel \
     && rm -rf /var/lib/apt/lists/*
+
+# ttyd (the browser terminal at /term/), a static release binary: Debian bookworm has no package.
+ARG TTYD_VERSION=1.7.7
+RUN curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64"     && chmod +x /usr/local/bin/ttyd && ttyd --version
 
 COPY --from=composer:2.10 /usr/bin/composer /usr/bin/composer
 ENV COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_MEMORY_LIMIT=-1 COMPOSER_HOME=/tmp/composer
 
 COPY docker/evo/apache.conf /etc/apache2/sites-available/000-default.conf
-RUN printf 'memory_limit=512M\ndate.timezone=UTC\n' > /usr/local/etc/php/conf.d/evo.ini
+# Apache also listens on the published shop port, so the MCP Inspector (same network namespace)
+# reaches the site at the URL the browser uses. SetEnvIf hands Bearer tokens to PHP (eMCP).
+RUN printf 'ServerName localhost\nSetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1\n' > /etc/apache2/conf-enabled/evo-demo.conf \
+    && printf 'memory_limit=512M\ndate.timezone=UTC\nupload_max_filesize=32M\npost_max_size=32M\n' > /usr/local/etc/php/conf.d/evo.ini
 
-# local: the packages are the working copies below. packagist: they come from Packagist and
-# these contexts are ignored (compose points them at an empty folder by default).
+# local: the packages are the build contexts below. packagist: they come from Packagist and these
+# contexts are ignored (compose points them at an empty folder by default).
 ARG PACKAGES=local
-# 0 builds the same site without sCommerce (compose profile `nosc`).
+# 0 builds the same site without sCommerce and with only aFina, aFinaStripe and aDolibarr
+# (compose profile `nosc`).
 ARG WITH_SCOMMERCE=1
+# "name=version ..." for path packages whose dependants need a version (bin/demo.sh derives them
+# from the checkouts' tags), e.g. "sGallery=1.8.x-dev".
+ARG PACKAGE_VERSIONS=""
 
-# Package working copies, without their own vendor/, tmp/ or VCS metadata.
+# Package sources, without their own vendor/, tmp/ or VCS metadata.
 COPY --from=afina . /packages/aFina
 COPY --from=afinastripe . /packages/aFinaStripe
 COPY --from=adolibarr . /packages/aDolibarr
+COPY --from=avoucher . /packages/aVoucher
+COPY --from=alattex . /packages/aLatteX
+COPY --from=asocialauth . /packages/aSocialAuth
+COPY --from=aimage . /packages/aIMage
+COPY --from=adataforseo . /packages/aDataForSeo
+COPY --from=amount . /packages/aMount
+COPY --from=aevoast . /packages/aEvoAST
+COPY --from=emcp . /packages/eMCP
+COPY --from=sseo . /packages/sSeo
+COPY --from=sgallery . /packages/sGallery
+COPY docker/evo/demo-package /packages/demo-stand
 RUN rm -rf /packages/*/vendor /packages/*/tmp /packages/*/.git /packages/*/composer.lock /packages/*/.gitkeep \
     && if [ "$PACKAGES" = local ]; then \
-        for p in aFina aFinaStripe aDolibarr; do \
+        for p in aFina aFinaStripe aDolibarr aVoucher aLatteX aSocialAuth aIMage aDataForSeo aMount aEvoAST eMCP sSeo sGallery; do \
             [ -f "/packages/$p/composer.json" ] || { echo "PACKAGES=local but the $p build context has no composer.json: set its path in .env" >&2; exit 1; }; \
+        done; \
+        for pv in $PACKAGE_VERSIONS; do \
+            php -r '[$p, $v] = explode("=", $argv[1], 2); $f = "/packages/$p/composer.json"; $j = json_decode(file_get_contents($f), true); $j["version"] = $v; file_put_contents($f, json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));' "$pv"; \
         done; \
     elif [ "$PACKAGES" != packagist ]; then echo "PACKAGES must be local or packagist" >&2; exit 1; fi
 
@@ -43,18 +68,27 @@ RUN test -f core/composer.json || { echo "The evo build context is not an Evolut
     && rm -f .git && cp ht.access .htaccess \
     && cd core \
     && composer config platform.php 8.4.0 \
-    && shop=seiger/scommerce \
-    && if [ "$WITH_SCOMMERCE" != 1 ]; then shop= && php -r '$f = "custom/composer.json"; $j = json_decode(file_get_contents($f), true); unset($j["require"]["seiger/scommerce"]); file_put_contents($f, json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'; fi \
+    && if [ "$WITH_SCOMMERCE" != 1 ]; then php -r '$f = "custom/composer.json"; $j = json_decode(file_get_contents($f), true); $keep = ["elcreator/afina", "elcreator/afinastripe", "elcreator/adolibarr"]; $j["require"] = array_intersect_key($j["require"], array_flip($keep)); file_put_contents($f, json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'; fi \
     && composer update --no-dev --no-scripts --no-interaction --minimal-changes --with-all-dependencies \
-        $shop elcreator/afina elcreator/afinastripe elcreator/adolibarr \
+        $(php -r 'echo implode(" ", array_keys(json_decode(file_get_contents("custom/composer.json"), true)["require"]));') \
     && composer dump-autoload -o --no-dev --no-scripts \
-    && (composer show --no-dev 2>/dev/null | grep -E '^(seiger/scommerce|elcreator/)' > /usr/local/share/demo-packages.txt || true) \
+    && (composer show --no-dev 2>/dev/null | grep -E '^(seiger/|elcreator/|evolution-cms/emcp|evo-shop-demo/|laravel/mcp)' > /usr/local/share/demo-packages.txt || true) \
     && chown -R www-data:www-data /var/www/html
+
+# The storefront: Latte templates (aLatteX file templates) and their CSS and JS; the entrypoint
+# copies them into views/ and assets/shop/ (assets/ is a volume shared with the worker).
+COPY docker/storefront/views/ /usr/local/share/evo-demo/views/
+COPY docker/storefront/assets/ /usr/local/share/evo-demo/shop-assets/
+# The aIMage local mock gateway and the model catalogue it serves (aIMage's own test fixture).
+COPY docker/aimage-mock/mock-gateway.php /usr/local/share/evo-demo/aimage-mock.php
+RUN if [ -f /packages/aIMage/tests/fixtures/models.json ]; then cp /packages/aIMage/tests/fixtures/models.json /usr/local/share/evo-demo/aimage-models.json; \
+    else echo '{"data":[]}' > /usr/local/share/evo-demo/aimage-models.json; fi
 
 COPY docker/evo/entrypoint.sh /usr/local/bin/evo-entrypoint.sh
 COPY docker/evo/worker.sh /usr/local/bin/evo-worker.sh
-COPY docker/evo/scommerce-settings.php /usr/local/share/evo-demo/scommerce-settings.php
-RUN chmod +x /usr/local/bin/evo-entrypoint.sh /usr/local/bin/evo-worker.sh
+COPY docker/evo/term-shell.sh /usr/local/bin/term-shell.sh
+COPY docker/evo/scommerce-settings.php docker/evo/emcp-settings.php /usr/local/share/evo-demo/
+RUN chmod +x /usr/local/bin/evo-entrypoint.sh /usr/local/bin/evo-worker.sh /usr/local/bin/term-shell.sh
 
 ENTRYPOINT ["/usr/local/bin/evo-entrypoint.sh"]
 CMD ["apache2-foreground"]

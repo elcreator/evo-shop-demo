@@ -1,0 +1,20 @@
+{* The payment methods of sCommerce (sCheckout::getPayments()), as styled cards in the admin's order.
+   aFina adds provider, method_code, icon, css_class, brand and available; a method whose aFina
+   connection cannot take payments stays in the list with available = false and is never offered. *}
+<fieldset class="methods">
+    <legend>Payment</legend>
+    {foreach $payments as $payment}
+        {continueIf ($payment['available'] ?? true) === false}
+        <label class="method {$payment['css_class'] ?? ''}">
+            <input type="radio" name="payment[method]" value="{$payment['key']}" {if $iterator->first}checked{/if} required>
+            <span class="method__icon method__icon--{$payment['icon'] ?? $payment['method_code'] ?? $payment['name']}" aria-hidden="true"></span>
+            <span class="method__text">
+                <strong>{$payment['title']}</strong>
+                {if !empty($payment['description'])}<small>{$payment['description']}</small>{/if}
+            </span>
+            {if !empty($payment['brand'])}<span class="method__brand">{$payment['brand']}</span>{/if}
+        </label>
+    {else}
+        <p>No payment method is available right now.</p>
+    {/foreach}
+</fieldset>

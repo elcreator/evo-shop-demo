@@ -1,0 +1,10 @@
+{layout 'shop-base.latte'}
+{block bodyClass}page page--login{/block}
+{block content}
+{var $shop = app('EvoShopDemo\Storefront')}
+<header class="pagehead"><h1>Sign in</h1></header>
+<div class="login">
+    {* aSocialAuth: e-mail and password, registration, and the provider buttons (Google refuses the placeholder client id on this stand). *}
+    {evoUncachedSnippet('aSocialAuthLogin', ['return' => $shop->returnPath()])}
+</div>
+{/block}

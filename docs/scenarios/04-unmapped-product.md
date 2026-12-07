@@ -1,85 +1,116 @@
 # Scenario 4: unmapped product, retried until the mapping is saved
 
 **Shows:** a product the ERP cannot identify does not block the payment and is not exported
-wrongly. The export stops with a clear code naming the mapping that is missing, and completes
-by itself once an operator saves that mapping.
+wrongly. The export stops with a code that names the missing mapping, the manager lists it as
+a missing mapping, and the export completes by itself once the mapping is saved.
 
-**Needs:** a running stand.
+**Needs:** a running stand. Placeholders and trimmed output: see
+[scenario 1](01-card-payment-to-dolibarr.md).
 
-How products are matched: aDolibarr links an order line to a Dolibarr product by SKU. It uses,
-in this order, a `product_sku` mapping (SKU -> Dolibarr product id), a stored link of the shop
-product, and finally the Dolibarr product whose ref equals the SKU. Most demo SKUs equal their
-Dolibarr refs. `DEMO-SOCKS` is stored in Dolibarr as `SOCKS-MERINO`, and the seed saves the
-mapping `product_sku` DEMO-SOCKS -> SOCKS-MERINO, so
-`bin/demo.sh order --items DEMO-SOCKS:2` exports at once with a `SOCKS-MERINO` line.
-`DEMO-POSTER` (Art poster A2) is stored as `POSTER-A2`, and the seed saves no mapping for it,
-so nothing matches.
+How products are matched: aDolibarr links an order line to a Dolibarr product by SKU. A
+`product_sku` mapping (SKU -> Dolibarr product id) wins. Otherwise the Dolibarr product whose ref
+equals the SKU is used. Every Hearth & Co. SKU equals its Dolibarr ref (towel colours included:
+`HOME-TOWEL-SAGE`, `-SAND`, `-WHITE`), except `HOME-VASE` (Stoneware vase Dune). Dolibarr
+stores the vase as `VASE-STONE`, and the seed saves no mapping for it, so nothing matches.
 
 ## Steps
 
-1. **Pay an order with the poster.**
+1. **Pay an order with the vase.**
 
    ```bash
-   bin/demo.sh order --items DEMO-POSTER:1 --delivery pickup
+   bin/demo.sh order --items HOME-VASE:1 --delivery pickup
    ```
 
    ```
-   sCommerce: order DEMO-2xxx (#<id>), 15.00 EUR, pickup, customer jana.test@example.test
-     DEMO-POSTER x1   15.00 EUR  shipped
-   ...
-     payment    captured, 15.00 EUR captured
-     ...
-     delivery   retry after 1 attempt(s) (next attempt <time> UTC) - RetryableIntegrationException: UNMAPPED_PRODUCT: No Dolibarr product is mapped to this SKU. [product_sku:DEMO-POSTER]
-     Dolibarr   no sales order yet
+     storefront: order HOME-1xxx placed (test, 34.00 EUR): checkout answered success - sCommerce::order.success; redirect http://localhost:8624/pay/cs_test_...
+     Stripe mock: paid, the customer returns to http://localhost:8621/thank-you/?order=<identifier>
+     Stripe mock: signed checkout.session.completed -> aFina webhook HTTP 200
+   == Order HOME-1xxx (#<id>, test): 34.00 EUR, pickup, jana.test@example.test, HOME-VASE x1
+     aFina      payment <uuid> card captured 34.00 EUR
+     ledger     stripe-test captured 34.00; captured 34.00, outstanding 0.00 EUR
+     delivery   adolibarr/<uuid>/test/orders.v1 retry after 2 attempt(s) (next attempt <time> UTC) - RetryableIntegrationException: UNMAPPED_PRODUCT: No Dolibarr product is mapped to this SKU. [product_sku:HOME-VASE]
+     delivery   afina/scommerce/ledger.v1        succeeded after 1 attempt(s)
+     delivery   avoucher/test/giftcards.v1       succeeded after 1 attempt(s)
+     Dolibarr   no sales order
    ```
 
-   The payment is captured. The export names the missing mapping: domain `product_sku`, key
-   `DEMO-POSTER`.
+   The payment is captured and the shop's ledger is paid. The export names the missing
+   mapping: domain `product_sku`, key `HOME-VASE`.
 
-2. **See it keep retrying.** `bin/demo.sh status DEMO-2xxx` shows the attempt count growing,
-   with the same `UNMAPPED_PRODUCT` error. Dolibarr has no order for it
-   (<http://localhost:8622/commande/list.php>).
+2. **See it in the manager.** Sign in as `manager` (or `admin`) and open
+   **Modules > aFina > Mappings**. Under **Missing mappings**:
 
-3. **Save the mapping.** aFina has no mapping screen yet, so the demo saves it through aFina's
-   `MappingRepository`, as a manager screen would:
+   ```
+   Domain        Site value   Error code         Failed deliveries
+   product_sku   HOME-VASE    UNMAPPED_PRODUCT   1
+   ```
+
+   The row has a *Service value* field, a *Reason* field and a **Save mapping** button. An AI
+   agent sees the same list with the MCP tool `adolibarr.unmapped`
+   ([scenario 13](13-mcp-agents.md)):
+
+   ```
+   "missing": [ { "domain": "product_sku", "key": "HOME-VASE", "error_code": "UNMAPPED_PRODUCT",
+                  "mapped_now": false, "deliveries": { "dead": 0, "retry": 1 }, "orders": [ "<id>" ], ... } ]
+   ```
+
+   `bin/demo.sh status HOME-1xxx` shows the attempt count growing, with the same
+   `UNMAPPED_PRODUCT` error. Dolibarr has no order for it.
+
+3. **Save the mapping.** The command saves it through aFina's `MappingRepository`. It looks up
+   the Dolibarr product id by its ref:
 
    ```bash
-   bin/demo.sh map DEMO-POSTER POSTER-A2
+   bin/demo.sh map HOME-VASE VASE-STONE
    ```
 
    ```
-   aFina: mapping product_sku DEMO-POSTER -> Dolibarr product POSTER-A2 (#<n>) saved for the Dolibarr test connection
+   aFina: mapping product_sku HOME-VASE -> Dolibarr product VASE-STONE (#<n>) saved for the Dolibarr test connection
    ```
 
-4. **Wait for the next attempt** (at most a minute with the demo backoff), then:
+4. **Wait for the next attempt** (at most a minute with the demo backoff; on the walk it took
+   under 50 seconds), then:
 
    ```bash
-   bin/demo.sh status DEMO-2xxx
+   bin/demo.sh status HOME-1xxx
    ```
 
    ```
-     delivery   succeeded after <n> attempt(s)
-     Dolibarr   sales order SO<yymm>-<nnnn> (#<n>), validated, total 15.00 EUR incl. VAT, ref_ext evo:default:order:<id>; orders with this ref_ext: 1
-       POSTER-A2    Art poster A2                x1     15.00 EUR  product
+     delivery   adolibarr/<uuid>/test/orders.v1 succeeded after 4 attempt(s)
+     delivery   afina/scommerce/ledger.v1        succeeded after 1 attempt(s)
+     delivery   avoucher/test/giftcards.v1       succeeded after 1 attempt(s)
+     Dolibarr   sales order SO<yymm>-<nnnn> (#<n>), validated, total 34.00 EUR incl. VAT, ref_client 1xxx, ref_ext evo:default:order:<id>
+       VASE-STONE        Stoneware vase Dune                x1     34.00 EUR  VAT 20 %
    ```
 
-   The order line points at Dolibarr's `POSTER-A2`. With store pickup there is no delivery fee,
-   so there is no `SHIPPING` line; the order's shipping method is **In-Store Collection**
-   (mapping `shipping_method` pickup -> CATCH).
+   The order line points at Dolibarr's `VASE-STONE`. Store pickup has no fee, so there is no
+   `SHIPPING` line. The order's shipping method is **In-Store Collection** (mapping
+   `shipping_method` pickup -> CATCH). **Missing mappings** in the manager says again
+   *No failed delivery is waiting for a mapping.*
 
-5. **Repeat the scenario** (optional): `bin/demo.sh unmap DEMO-POSTER` deletes the mapping
-   again, so the next poster order fails the same way. (aFina has no API to delete a mapping;
-   this demo command removes the row.)
+5. **Reset the scenario.** Delete the mapping again, so the next vase order fails the same way
+   and the stand is back as seeded:
+
+   ```bash
+   bin/demo.sh unmap HOME-VASE
+   ```
+
+   ```
+   aFina: mapping product_sku HOME-VASE deleted
+   ```
+
+   A second `unmap` prints `aFina: no product_sku mapping for HOME-VASE`. The command deletes the
+   database row directly. In the product, a mapping is deleted with the **Delete** button in
+   **Modules > aFina > Mappings**, or with the MCP tool `afina.mapping.delete`.
 
 ## Behaviour to know
 
 - A delivery that is still in `retry` runs again on its own backoff, so the mapping takes
   effect at the next attempt.
-- A delivery that already went `dead` (all attempts used up) is redelivered at once when the
-  mapping it names is saved: aDolibarr listens for saved mappings and redelivers its dead
-  deliveries whose error carries `[product_sku:DEMO-POSTER]`.
-- The other missing-mapping codes work the same way, each naming its mapping:
-  `UNMAPPED_PAYMENT_METHOD`, `UNMAPPED_SHIPPING_METHOD`, `UNMAPPED_TAX_RATE`,
-  `UNMAPPED_WAREHOUSE`, `UNMAPPED_SHIPPING_PRODUCT`.
-- aDolibarr's `sales_order.unmapped_line = free_text` setting would instead export such a line
-  as text without a product.
+- When all attempts are used up, the delivery goes `dead`. Saving the mapping it names
+  redelivers it: the manager says so above the list (*Saving a missing mapping retries the
+  deliveries that failed on it*).
+- The other missing-mapping codes work the same way, each naming its mapping. Examples are
+  `UNMAPPED_PAYMENT_METHOD` and `UNMAPPED_SHIPPING_METHOD`.
+- `adolibarr.status` (MCP) reports the export setting `"unmapped_line": "fail"`. That is why
+  the line is not exported as free text.

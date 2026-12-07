@@ -1,0 +1,25 @@
+{layout 'shop-base.latte'}
+{block bodyClass}page page--pay{/block}
+{block content}
+{var $shop = app('EvoShopDemo\Storefront')}
+{var $order = $shop->orderByIdentifier((string) ($_GET['order'] ?? ''))}
+<header class="pagehead"><h1>Pay your order</h1></header>
+{if !$order}
+    <p>Order not found. <a href="/">Back to the shop</a></p>
+{elseif $order['outstanding'] <= 0}
+    <p class="notice">Order {$order['number']} is paid. Nothing is due.</p>
+    {include 'shop-order.latte', order: $order}
+{else}
+    <p class="lead">Order {$order['number']}: <strong>{$order['outstandingText']}</strong> to pay. The amount is computed by the shop from its payments ledger.</p>
+    <div class="paylist" data-pay data-order="{$order['identifier']}" data-thanks="{$shop->url('thank-you')}">
+        {foreach $shop->payMethods() as $payment}
+            <button type="button" class="method method--button {$payment['css_class'] ?? ''}" data-pay-method="{$payment['key']}">
+                <span class="method__icon method__icon--{$payment['icon'] ?? $payment['method_code'] ?? $payment['name']}" aria-hidden="true"></span>
+                <span class="method__text"><strong>{$payment['title']}</strong>{if !empty($payment['description'])}<small>{$payment['description']}</small>{/if}</span>
+            </button>
+        {/foreach}
+    </div>
+    <p class="form-error" data-error {if empty($_GET['error'])}hidden{/if}>{$_GET['error'] ?? ''}</p>
+    {include 'shop-order.latte', order: $order}
+{/if}
+{/block}

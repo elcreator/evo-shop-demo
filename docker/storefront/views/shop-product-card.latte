@@ -1,0 +1,11 @@
+{* One product tile; included with {include 'shop-product-card.latte', product: $product}. *}
+<article class="card">
+    <a href="{$product['url']}" class="card__media">
+        <img src="{$product['cover']}" alt="{$product['title']}" loading="lazy" width="480" height="480">
+        {if $product['virtual']}<span class="tag tag--gift">Delivered by email</span>{/if}
+    </a>
+    <div class="card__body">
+        <h3 class="card__title"><a href="{$product['url']}">{$product['title']}</a></h3>
+        <p class="card__price">{$product['price']}</p>
+    </div>
+</article>

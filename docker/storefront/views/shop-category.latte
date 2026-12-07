@@ -1,0 +1,18 @@
+{layout 'shop-base.latte'}
+{block bodyClass}page page--category{/block}
+{block content}
+{var $shop = app('EvoShopDemo\Storefront')}
+<header class="pagehead">
+    <p class="crumbs"><a href="/">Home</a> / {$pagetitle}</p>
+    <h1>{$pagetitle}</h1>
+    {if $introtext}<p class="lead">{$introtext}</p>{/if}
+</header>
+{var $products = $shop->products((int) $id)}
+<div class="grid">
+    {foreach $products as $product}
+        {include 'shop-product-card.latte', product: $product}
+    {else}
+        <p>Nothing here yet.</p>
+    {/foreach}
+</div>
+{/block}
