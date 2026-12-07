@@ -1530,6 +1530,15 @@ function seedRefunds(string $key): void
         if (!empty(state()['orders'][$key]['refunds'][$step])) {
             continue;
         }
+        // A run that stopped after the refund was made (a webhook refused, the seed killed) left no flag:
+        // the n-th refund aFina holds is this step's, so finish it instead of refunding again.
+        $made = array_values(array_filter(inspect($order['number'])['refunds'], static fn ($r) => $r['status'] !== 'failed'));
+        if (isset($made[$n])) {
+            say("  manager: refund {$made[$n]['amount']} EUR of {$order['number']} was made by an earlier run ({$made[$n]['status']}); finishing it");
+            settleRefunds($order['number']);
+            state(['orders' => [$key => ['refunds' => [$step => true]]]]);
+            continue;
+        }
         $answer = managerRefund($order, $amount, $reason, $n === 0);
         if ($answer['state'] === 'pending') {
             bankConfirmsRefunds($order['number']);
@@ -1576,12 +1585,8 @@ function managerRefund(array $order, string $amount, string $reason, bool $twice
 function refundHooks(string $session, string $refundId, int $count): array
 {
     return waitFor(static function () use ($session, $refundId, $count) {
-        foreach ((array) (http('GET', checkoutMock() . "/sessions/$session")['json']['refunds'] ?? []) as $refund) {
-            if ($refund['id'] === $refundId && count($refund['log']) >= $count) {
-                return $refund['log'];
-            }
-        }
-        return null;
+        $log = mockRefund($session, $refundId)['log'] ?? [];
+        return count($log) >= $count ? $log : null;
     }, 20, 1) ?? fail("the Checkout mock posted fewer than $count webhooks for refund $refundId");
 }
 
@@ -1597,17 +1602,50 @@ function sayHooks(array $log): void
 function bankConfirmsRefunds(string $number): void
 {
     foreach (array_filter(inspect($number)['refunds'], static fn ($r) => $r['status'] === 'pending') as $r) {
-        say("  Stripe mock: refund {$r['provider_refund_id']} pending; the bank confirms it on " . checkoutMockPublic() . "/pay/{$r['session']}");
+        $id = (string) $r['provider_refund_id'];
+        if ((mockRefund($r['session'], $id)['status'] ?? '') !== 'pending') {
+            continue; // the bank confirmed it already; aFina gets refund.updated from a resend
+        }
+        say("  Stripe mock: refund $id pending; the bank confirms it on " . checkoutMockPublic() . "/pay/{$r['session']}");
         http('POST', checkoutMock() . "/pay/{$r['session']}", ['Content-Type: application/x-www-form-urlencoded'],
-            http_build_query(['action' => 'refund_confirm', 'refund' => $r['provider_refund_id']]));
-        sayHooks(array_slice(refundHooks($r['session'], (string) $r['provider_refund_id'], 3), 2));
+            http_build_query(['action' => 'refund_confirm', 'refund' => $id]));
+        $updated = waitFor(static fn () => array_values(array_filter(mockRefund($r['session'], $id)['log'] ?? [], static fn ($h) => $h['event'] === 'refund.updated')) ?: null, 20, 1)
+            ?? fail("the Checkout mock sent no refund.updated for refund $id");
+        sayHooks($updated);
     }
     waitFor(static function () use ($number) {
         deliverNow();
         $i = inspect($number);
-        return !array_filter($i['refunds'], static fn ($r) => $r['status'] !== 'confirmed')
-            && count($i['ledger_refunds']) >= count($i['refunds']) ? $i : null;
+        $made = array_filter($i['refunds'], static fn ($r) => $r['status'] !== 'failed');
+        return !array_filter($made, static fn ($r) => $r['status'] !== 'confirmed')
+            && count($i['ledger_refunds']) >= count($made) ? $i : null;
     }, 90) ?? fail("the refunds of $number did not reach the sCommerce ledger: " . json_encode(inspect($number)['refunds']));
+}
+
+/** Finishes refunds an earlier run made: webhooks the Checkout mock still holds go out again, then as bankConfirmsRefunds. */
+function settleRefunds(string $number): void
+{
+    foreach (inspect($number)['refunds'] as $r) {
+        $id = (string) $r['provider_refund_id'];
+        if ((mockRefund((string) $r['session'], $id)['undelivered'] ?? 0) > 0) {
+            say("  Stripe mock: refund $id has webhooks aFina did not take; Resend refund webhooks");
+            http('POST', checkoutMock() . "/pay/{$r['session']}", ['Content-Type: application/x-www-form-urlencoded'],
+                http_build_query(['action' => 'refund_resend', 'refund' => $id]));
+            (mockRefund((string) $r['session'], $id)['undelivered'] ?? 0) === 0 || fail("aFina still refuses the webhooks of refund $id");
+        }
+    }
+    bankConfirmsRefunds($number);
+}
+
+/** One refund as the Checkout mock's session page reports it: the refund, its webhook log and how many wait for a resend. */
+function mockRefund(string $session, string $id): ?array
+{
+    foreach ((array) (http('GET', checkoutMock() . "/sessions/$session")['json']['refunds'] ?? []) as $refund) {
+        if ($refund['id'] === $id) {
+            return $refund;
+        }
+    }
+    return null;
 }
 
 /**
