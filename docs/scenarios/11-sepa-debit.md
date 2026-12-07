@@ -64,14 +64,27 @@ so you decide when the bank confirms.
    [Pay 33.80 EUR]  [Cancel and return to the shop]
    ```
 
+   Without a browser, `bin/demo.sh order --items HOME-CUSHION:1 --method sepa_debit --unpaid`
+   places the same order and stops at this page (open the `redirect` URL it prints).
+
    Run `bin/demo.sh status HOME-1xxx`. The order number is the newest order in Jana's account,
    <http://localhost:8621/account/>.
 
    ```
    == Order HOME-1xxx (#<id>, test): 33.80 EUR, courier, jana.test@example.test, HOME-CUSHION x1
-     aFina      payment <uuid> sepa_debit pending 33.80 EUR
+     aFina      payment <uuid> sepa_debit pending (awaiting_customer) 33.80 EUR
      ledger     no payments; captured 0.00, outstanding 33.80 EUR
      Dolibarr   no sales order
+   ```
+
+   `awaiting_customer` is aFina's `pending_stage`: the payment page is open and nothing was
+   submitted yet. A customer who leaves the page here and opens the thank-you page
+   (`/thank-you/?order=<identifier>`) reads:
+
+   ```
+   Thank you, your order is placed
+   Order HOME-1xxx. The payment was not completed yet.
+   Pay 33.80 € with another method
    ```
 
 3. **Press Pay.** The mock posts `checkout.session.completed` with `payment_status: unpaid` and
@@ -83,16 +96,18 @@ so you decide when the bank confirms.
    Webhook checkout.session.completed signed and posted to the shop: HTTP 200
    ```
 
-   Nothing is captured yet: `status` still shows `sepa_debit pending`, `no payments` and
+   Nothing is captured yet: `status` shows `sepa_debit pending (processing)`, `no payments` and
    `no sales order`. The order's thank-you page (`/thank-you/?order=<identifier>`) says:
 
    ```
    Thank you, your order is placed
-   Order HOME-1xxx. If you submitted the SEPA Direct Debit, your bank is confirming it and this page shows the order as paid once it has; pay with another method only if you did not.
-   Pay 33.80 € with another method
+   Order HOME-1xxx. Your payment is on its way: your bank is confirming it, and this page shows the order as paid once it has.
    Order HOME-1xxx TEST
    Awaiting payment
    ```
+
+   There is no *Pay with another method* button any more: the debit is on its way, and a second
+   payment would charge the customer twice.
 
 4. **Press "Bank confirms the debit".** The mock posts
    `checkout.session.async_payment_succeeded` and sends the browser to
@@ -144,8 +159,10 @@ so you decide when the bank confirms.
 
 ## Note
 
-While the debit is processing, the shop's ledger has no payment yet. aFina's payment is
-`pending` from the moment the Checkout Session opens, before and after the customer submits the
-mandate, so the stand cannot tell a submitted debit from an abandoned page. The thank-you page
-therefore says both: a submitted debit is being confirmed, and the link to pay with another
-method is only for a customer who did not submit it.
+While the debit is processing, the shop's ledger has no payment yet. aFina's payment stays
+`pending` until the bank confirms, and its `pending_stage` tells the two halves apart:
+`awaiting_customer` from the moment the Checkout Session opens, `processing` once the provider
+reports the submitted mandate (aFinaStripe's PENDING fact on `checkout.session.completed` with
+`payment_status: unpaid`). The thank-you page reads it through
+`CheckoutPayments::orderPayment($identifier)` and offers another payment method only while the
+payment was not submitted.

@@ -1274,7 +1274,7 @@ function storefrontOrder(array $spec, bool $wait = true, ?string $key = null): ?
     }
     state(['refs' => [$i['number'] => ['identifier' => $i['identifier'], 'id' => $i['id'], 'customer' => $spec['customer']]]]);
 
-    if (($spec['expect'] ?? 'paid') === 'unpaid') {
+    if (in_array($spec['expect'] ?? 'paid', ['unpaid', 'open'], true)) {
         return $i['number'];
     }
     if ((float) $i['outstanding'] > 0) {
@@ -1378,6 +1378,10 @@ function parseOrderOptions(array $args): array
                 break;
             case '--no-wait':
                 $wait = false;
+                break;
+            case '--unpaid':
+                // Leaves the customer on the payment page, for the step-by-step walks.
+                $spec['expect'] = 'open';
                 break;
             default:
                 fail("unknown option {$args[$k]}");
@@ -1497,7 +1501,8 @@ switch ($action) {
             $i = inspect($o['number']) ?? fail("order $key ({$o['number']}) is gone");
             $exported = report($i);
             $expect = $o['expect'] ?? SEED_ORDERS[$key]['expect'] ?? 'paid';
-            $ok = ($expect === 'unpaid' ? (float) $i['captured'] === 0.0 : $exported) && $ok;
+            // An order left open on its payment page may have been paid since.
+            $ok = match ($expect) { 'unpaid' => (float) $i['captured'] === 0.0, 'open' => true, default => $exported } && $ok;
             say();
         }
         $codes = mailedCodes(CUSTOMERS['jana']['email']);
