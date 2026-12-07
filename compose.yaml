@@ -1,0 +1,265 @@
+# evo-shop-demo: an Evolution CMS 3.5 shop (sCommerce + aFina + aFinaStripe + aDolibarr) takes
+# card payments against stripe-mock and exports paid orders to Dolibarr 20 as sales orders.
+#
+#   bin/demo.sh up        secrets, build, start, seed (see README)
+#   bin/demo.sh up-nosc   plus the same shop without sCommerce (profile nosc)
+#
+# Use bin/demo.sh rather than `docker compose` directly: it generates the per-stand secrets
+# into secrets/ (gitignored) and picks the package build contexts from .env.
+name: evo-shop-demo
+
+x-evo: &evo
+  image: evo-shop-demo-evo:dev
+  build: &evo-build
+    context: .
+    dockerfile: docker/evo/Dockerfile
+    args:
+      PACKAGES: ${PACKAGES:-local}
+    additional_contexts:
+      evo: ${EVO_SRC:-../evolution}
+      afina: ${AFINA_SRC:-docker/evo/no-package}
+      afinastripe: ${AFINASTRIPE_SRC:-docker/evo/no-package}
+      adolibarr: ${ADOLIBARR_SRC:-docker/evo/no-package}
+  environment: &evo-env
+    EVO_DB_HOST: evo-db
+    EVO_DB_NAME: evo
+    EVO_DB_USER: evo
+    EVO_DB_PASSWORD_FILE: /run/secrets/evo_db_password
+    EVO_ADMIN_PASSWORD_FILE: /run/secrets/evo_admin_password
+    AFINA_SECRET_FILE: /run/secrets/afina_secret
+    EVO_PUBLIC_URL: http://localhost:${DEMO_SHOP_PORT:-8621}
+    # aFinaStripe sends test-key calls here instead of api.stripe.com (never for live keys).
+    AFINA_STRIPE_API_BASE: http://stripe-mock:12111
+  volumes:
+    - evo-custom:/var/www/html/core/custom
+  secrets: [evo_db_password, evo_admin_password, afina_secret]
+
+x-evo-seed-env: &evo-seed-env
+  EVO_ROLE: seed
+  EVO_WEB_HOST: evo
+  DOLIBARR_URL: http://dolibarr
+  DOLIBARR_PUBLIC_URL: http://localhost:${DEMO_DOLIBARR_PORT:-8622}
+  DOLIBARR_ADMIN_PASSWORD_FILE: /run/secrets/dolibarr_admin_password
+  STRIPE_SECRET_KEY_FILE: /run/secrets/stripe_secret_key
+  STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/stripe_webhook_secret
+
+x-mariadb: &mariadb
+  image: mariadb:10.11
+  command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_520_ci"]
+  healthcheck:
+    test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+    interval: 3s
+    retries: 40
+
+services:
+  # ---- Stripe API stand-in. It sends no webhooks: the seed signs and posts them.
+  stripe-mock:
+    image: stripe/stripe-mock:latest
+
+  # ---- Dolibarr 20
+  dolibarr-db:
+    <<: *mariadb
+    environment:
+      MARIADB_DATABASE: dolibarr
+      MARIADB_USER: dolibarr
+      MARIADB_PASSWORD_FILE: /run/secrets/dolibarr_db_password
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/dolibarr_db_root_password
+    secrets: [dolibarr_db_password, dolibarr_db_root_password]
+    volumes:
+      - dolibarr-dbdata:/var/lib/mysql
+
+  dolibarr:
+    image: dolibarr/dolibarr:20.0.4
+    depends_on:
+      dolibarr-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${DEMO_DOLIBARR_PORT:-8622}:80"
+    environment:
+      DOLI_DB_HOST: dolibarr-db
+      DOLI_DB_NAME: dolibarr
+      DOLI_DB_USER: dolibarr
+      DOLI_DB_PASSWORD_FILE: /run/secrets/dolibarr_db_password
+      DOLI_URL_ROOT: http://localhost:${DEMO_DOLIBARR_PORT:-8622}
+      DOLI_ADMIN_LOGIN: admin
+      DOLI_ADMIN_PASSWORD_FILE: /run/secrets/dolibarr_admin_password
+      # Dolibarr's encryption key for stored secrets such as the API key.
+      DOLI_INSTANCE_UNIQUE_ID_FILE: /run/secrets/dolibarr_instance_id
+      DOLI_COMPANY_NAME: Demo Shop s.r.o.
+      DOLI_COMPANY_COUNTRYCODE: SK
+      DOLI_ENABLE_MODULES: Api,Societe,Product,Stock,Commande,Expedition,Service,Facture
+      PHP_INI_DATE_TIMEZONE: UTC
+    secrets: [dolibarr_db_password, dolibarr_admin_password, dolibarr_instance_id]
+    volumes:
+      - dolibarr-documents:/var/www/documents
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/api/index.php/status >/dev/null || curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/api/index.php/status | grep -q 401"]
+      interval: 5s
+      retries: 60
+      start_period: 30s
+
+  # ---- The EVO shop (sCommerce)
+  evo-db:
+    <<: *mariadb
+    environment:
+      MARIADB_DATABASE: evo
+      MARIADB_USER: evo
+      MARIADB_PASSWORD_FILE: /run/secrets/evo_db_password
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/evo_db_root_password
+    secrets: [evo_db_password, evo_db_root_password]
+    volumes:
+      - evo-dbdata:/var/lib/mysql
+
+  evo:
+    <<: *evo
+    depends_on:
+      evo-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${DEMO_SHOP_PORT:-8621}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/www/html/core/custom/.demo-ready && curl -fsS -o /dev/null http://127.0.0.1/manager/"]
+      interval: 5s
+      retries: 120
+      start_period: 30s
+
+  evo-worker:
+    <<: *evo
+    environment:
+      <<: *evo-env
+      EVO_ROLE: worker
+    command: ["/usr/local/bin/evo-worker.sh"]
+    depends_on:
+      evo:
+        condition: service_started
+
+  # Catalogue, customers, connections, mappings, the paid demo orders; also runs the scenario
+  # commands (bin/demo.sh order|replay|status|map ...).
+  evo-seed:
+    <<: *evo
+    environment:
+      <<: [*evo-env, *evo-seed-env]
+    secrets: [evo_db_password, evo_admin_password, afina_secret, dolibarr_admin_password, stripe_secret_key, stripe_webhook_secret]
+    volumes:
+      - evo-custom:/var/www/html/core/custom
+      - ./docker/seed/seed.php:/demo/seed.php:ro
+    command: ["php", "/demo/seed.php", "seed"]
+    depends_on:
+      evo:
+        condition: service_healthy
+      dolibarr:
+        condition: service_healthy
+    restart: "no"
+    profiles: [tools]
+
+  # ---- The same shop without sCommerce (profile nosc, bin/demo.sh up-nosc)
+  evo-nosc-db:
+    <<: *mariadb
+    environment:
+      MARIADB_DATABASE: evo
+      MARIADB_USER: evo
+      MARIADB_PASSWORD_FILE: /run/secrets/evo_db_password
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/evo_db_root_password
+    secrets: [evo_db_password, evo_db_root_password]
+    volumes:
+      - evo-nosc-dbdata:/var/lib/mysql
+    profiles: [nosc]
+
+  evo-nosc:
+    <<: *evo
+    image: evo-shop-demo-evo-nosc:dev
+    build:
+      <<: *evo-build
+      args:
+        PACKAGES: ${PACKAGES:-local}
+        WITH_SCOMMERCE: "0"
+    environment: &evo-nosc-env
+      <<: *evo-env
+      EVO_DB_HOST: evo-nosc-db
+      EVO_PUBLIC_URL: http://localhost:${DEMO_SHOP_NOSC_PORT:-8623}
+    volumes:
+      - evo-nosc-custom:/var/www/html/core/custom
+    depends_on:
+      evo-nosc-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${DEMO_SHOP_NOSC_PORT:-8623}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/www/html/core/custom/.demo-ready && curl -fsS -o /dev/null http://127.0.0.1/manager/"]
+      interval: 5s
+      retries: 120
+      start_period: 30s
+    profiles: [nosc]
+
+  evo-nosc-worker:
+    <<: *evo
+    image: evo-shop-demo-evo-nosc:dev
+    build:
+      <<: *evo-build
+      args:
+        PACKAGES: ${PACKAGES:-local}
+        WITH_SCOMMERCE: "0"
+    environment:
+      <<: *evo-nosc-env
+      EVO_ROLE: worker
+    volumes:
+      - evo-nosc-custom:/var/www/html/core/custom
+    command: ["/usr/local/bin/evo-worker.sh"]
+    depends_on:
+      evo-nosc:
+        condition: service_started
+    profiles: [nosc]
+
+  evo-nosc-seed:
+    <<: *evo
+    image: evo-shop-demo-evo-nosc:dev
+    build:
+      <<: *evo-build
+      args:
+        PACKAGES: ${PACKAGES:-local}
+        WITH_SCOMMERCE: "0"
+    environment:
+      <<: [*evo-nosc-env, *evo-seed-env]
+      EVO_WEB_HOST: evo-nosc
+    secrets: [evo_db_password, evo_admin_password, afina_secret, dolibarr_admin_password, stripe_secret_key, stripe_webhook_secret]
+    volumes:
+      - evo-nosc-custom:/var/www/html/core/custom
+      - ./docker/seed/seed.php:/demo/seed.php:ro
+    command: ["php", "/demo/seed.php", "seed-nosc"]
+    depends_on:
+      evo-nosc:
+        condition: service_healthy
+      dolibarr:
+        condition: service_healthy
+    restart: "no"
+    profiles: [nosc-tools]
+
+secrets:
+  evo_db_password:
+    file: ./secrets/evo_db_password
+  evo_db_root_password:
+    file: ./secrets/evo_db_root_password
+  evo_admin_password:
+    file: ./secrets/evo_admin_password
+  afina_secret:
+    file: ./secrets/afina_secret
+  dolibarr_db_password:
+    file: ./secrets/dolibarr_db_password
+  dolibarr_db_root_password:
+    file: ./secrets/dolibarr_db_root_password
+  dolibarr_admin_password:
+    file: ./secrets/dolibarr_admin_password
+  dolibarr_instance_id:
+    file: ./secrets/dolibarr_instance_id
+  stripe_secret_key:
+    file: ./secrets/stripe_secret_key
+  stripe_webhook_secret:
+    file: ./secrets/stripe_webhook_secret
+
+volumes:
+  evo-dbdata:
+  evo-custom:
+  evo-nosc-dbdata:
+  evo-nosc-custom:
+  dolibarr-dbdata:
+  dolibarr-documents:

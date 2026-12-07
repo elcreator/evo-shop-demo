@@ -1,0 +1,12 @@
+{
+    "name": "evolutioncms/custom",
+    "description": "evo-shop-demo, PACKAGES=packagist: every package comes from Packagist; pin the versions you want to show here",
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "require": {
+        "seiger/scommerce": "^1.4.2",
+        "elcreator/afina": "*",
+        "elcreator/afinastripe": "*",
+        "elcreator/adolibarr": "*"
+    }
+}
