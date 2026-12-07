@@ -3,24 +3,26 @@
  * evo-shop-demo seed and scenario tool. Runs in the `evo-seed` container (compose.yaml), called
  * by bin/demo.sh:
  *
- *   seed                 catalogue, customers, delivery methods, connections, mappings and the
- *                        three paid demo orders; idempotent
- *   verify               the demo and scenario orders with their Dolibarr sales orders and URLs
- *   order [options]      a new order, paid with card 4242 on stripe-mock and a signed webhook
- *                        --items SKU:QTY[,SKU:QTY]  --delivery courier|pickup|none  --guest  --no-wait
- *   replay ORDER         re-post the stored checkout.session.completed (same bytes) and a
- *                        payment_intent.succeeded for the same PaymentIntent
- *   status ORDER         payment, webhook receipts, facts, events, deliveries, Dolibarr order
+ *   seed                 the Hearth & Co. shop: pages and Latte templates, catalogue with photos,
+ *                        customers and the shop manager, connections, payment methods, mappings,
+ *                        promo code, MCP tokens, aMount/aDataForSeo/aEvoAST demo data, and the
+ *                        demo orders placed through the storefront; idempotent
+ *   verify               the demo orders with their payments and Dolibarr sales orders, the gift
+ *                        card mail, the MCP tools of both tokens and the package checks
+ *   order [options]      a new storefront order (see parseOrderOptions), paid on the Stripe mock
+ *   pay ORDER [METHOD]   the Checkout mock URL that pays what an order still owes (card|sepa_debit)
+ *   replay ORDER         re-post the order's last Stripe webhook (same bytes, new signature)
+ *   status ORDER         payment, ledger, deliveries, Dolibarr order
  *   map SKU REF          save the product_sku mapping SKU -> the Dolibarr product with ref REF
- *   unmap SKU            delete that mapping (demo reset for scenario 4)
+ *   unmap SKU            delete that mapping (demo reset for the unmapped product scenario)
+ *   tokens               the eMCP tokens of the admin and the shop manager
  *   seed-nosc            the shop without sCommerce (profile nosc): kernel boots, a payment gives
  *                        PaymentCaptured, aDolibarr fails with ORDER_SOURCE_MISSING
  *   verify-nosc          the checks of seed-nosc, without paying again
  *
- * Each step that publishes or consumes aFina events runs in its own PHP process as www-data,
- * the way web requests and `afina:deliver` runs do, so it sees the consumers registered at
- * that moment. stripe-mock sends no webhooks: this tool signs Stripe-shaped events with the
- * stand's own whsec_ secret. Everything is test mode; no key here is real.
+ * Each step that touches EVO runs in its own PHP process as www-data, like web requests and
+ * `afina:deliver`. Storefront orders go over HTTP with a cookie jar, the way a browser places them.
+ * Everything that moves money is test mode on stripe-mock; no key here is real.
  */
 
 declare(strict_types=1);
@@ -30,45 +32,93 @@ const STRIPE_ACCOUNT = 'acct_demo_shop';
 const DOLIBARR_ACCOUNT = 'demo-dolibarr';
 const STATE_FILE = '/var/www/html/core/custom/demo-seed.json';
 const VAT_RATE = 20; // one demo rate for every line; see docs/scenarios
+const PROMO_CODE = 'HOME10';
 
 /**
- * The catalogue. `dolibarr` is the Dolibarr product ref; a SKU equal to its ref links by itself
- * (aDolibarr auto-link). DEMO-SOCKS has another ref there and the seed saves its product_sku
- * mapping (`mapped`); DEMO-POSTER also has another ref but stays unmapped (scenario 4).
- * `virtual` products use sCommerce's Virtual type: not shipped, no inventory.
+ * The catalogue. `dolibarr` is the Dolibarr product ref: a SKU equal to its ref links by itself
+ * (aDolibarr auto-link). HOME-TOWEL is sold in three colours whose variant SKUs are the Dolibarr
+ * refs (docker/evo/demo-package Variants). HOME-VASE has another ref there and stays unmapped
+ * (the unmapped product scenario). Gift cards are Virtual products and go to Dolibarr as vouchers.
  */
 const CATALOGUE = [
-    'DEMO-MUG' => ['title' => 'Ceramic mug Tatra', 'price' => '12.00', 'weight' => 0.35, 'dolibarr' => 'DEMO-MUG'],
-    'DEMO-TEE' => ['title' => 'Organic cotton T-shirt', 'price' => '24.90', 'weight' => 0.20, 'dolibarr' => 'DEMO-TEE'],
-    'DEMO-CAP' => ['title' => 'Baseball cap', 'price' => '18.50', 'weight' => 0.15, 'dolibarr' => 'DEMO-CAP'],
-    'DEMO-SOCKS' => ['title' => 'Merino wool socks', 'price' => '9.90', 'weight' => 0.10, 'dolibarr' => 'SOCKS-MERINO', 'mapped' => true],
-    'DEMO-POSTER' => ['title' => 'Art poster A2', 'price' => '15.00', 'weight' => 0.30, 'dolibarr' => 'POSTER-A2'],
-    'GIFT-25' => ['title' => 'Gift card 25 EUR', 'price' => '25.00', 'virtual' => true, 'dolibarr' => 'GIFT-25'],
-    'GIFT-50' => ['title' => 'Gift card 50 EUR', 'price' => '50.00', 'virtual' => true, 'dolibarr' => 'GIFT-50'],
+    'HOME-MUG' => ['title' => 'Stoneware mug Tatra', 'price' => '12.90', 'weight' => 0.35, 'categories' => ['kitchen'],
+        'intro' => 'Hand-glazed stoneware, 350 ml, dishwasher safe.', 'shape' => 'mug', 'colours' => ['#c9b8a3', '#8a5a3b']],
+    'HOME-CANDLE' => ['title' => 'Soy candle Linden', 'price' => '18.50', 'weight' => 0.40, 'categories' => ['bedroom', 'gifts'],
+        'intro' => 'Linden blossom and cedar, 40 hours, in a reusable glass.', 'shape' => 'candle', 'colours' => ['#e8dcc8', '#b08d57']],
+    'HOME-TOWEL' => ['title' => 'Waffle cotton towel', 'price' => '24.00', 'weight' => 0.45, 'categories' => ['bedroom'],
+        'intro' => 'Organic cotton waffle weave, 70 × 140 cm. Three colours.', 'shape' => 'towel',
+        'colours' => ['#9caf88', '#d8c3a5', '#f4f1ea'], 'variants' => ['HOME-TOWEL-SAGE', 'HOME-TOWEL-SAND', 'HOME-TOWEL-WHITE']],
+    'HOME-CUSHION' => ['title' => 'Linen cushion cover', 'price' => '29.90', 'weight' => 0.30, 'categories' => ['bedroom'],
+        'intro' => 'Stonewashed linen, 50 × 50 cm, hidden zip.', 'shape' => 'cushion', 'colours' => ['#a7b3b8', '#5f6f75']],
+    'HOME-BLANKET' => ['title' => 'Merino wool blanket', 'price' => '79.00', 'weight' => 1.20, 'categories' => ['bedroom'],
+        'intro' => 'Woven merino, 130 × 180 cm, made in Slovakia.', 'shape' => 'blanket', 'colours' => ['#7d8f6e', '#4b5a40']],
+    'HOME-VASE' => ['title' => 'Stoneware vase Dune', 'price' => '34.00', 'weight' => 0.90, 'categories' => ['kitchen'],
+        'intro' => 'Matte sand glaze, 24 cm tall.', 'shape' => 'vase', 'colours' => ['#d6c6b0', '#a8957e'], 'dolibarr' => 'VASE-STONE'],
+    'GIFT-25' => ['title' => 'Gift card 25 €', 'price' => '25.00', 'virtual' => true, 'categories' => ['gifts'],
+        'intro' => 'A code by email right after payment. Pays for anything in the shop.', 'shape' => 'gift', 'colours' => ['#3b4a33', '#e8a94a']],
+    'GIFT-50' => ['title' => 'Gift card 50 €', 'price' => '50.00', 'virtual' => true, 'categories' => ['gifts'],
+        'intro' => 'A code by email right after payment. Pays for anything in the shop.', 'shape' => 'gift', 'colours' => ['#8a5a3b', '#f4f1ea']],
 ];
 
-/** Dolibarr services aDolibarr links its own lines to (config sales_order.*_product_ref). */
-const DOLIBARR_SERVICES = ['SHIPPING' => 'Delivery', 'ADJUSTMENT' => 'Price adjustment (EVO)'];
+const CATEGORIES = [
+    'kitchen' => ['title' => 'Kitchen', 'intro' => 'Mugs and vases for the slow morning.'],
+    'bedroom' => ['title' => 'Bedroom & bath', 'intro' => 'Towels, cushions, blankets, candles.'],
+    'gifts' => ['title' => 'Gifts', 'intro' => 'Gift cards by email, and candles that travel well.'],
+];
+
+/** Storefront pages: alias => [title, template alias]. All are uncached: the header shows the cart and the user. */
+const PAGES = [
+    'cart' => ['Cart', 'shop-cart'],
+    'checkout' => ['Checkout', 'shop-checkout'],
+    'thank-you' => ['Thank you', 'shop-thank-you'],
+    'pay' => ['Pay your order', 'shop-pay'],
+    'account' => ['Your account', 'shop-account'],
+    'login' => ['Sign in', 'shop-login'],
+    'not-found' => ['Page not found', 'shop-page'],
+];
+
+const TEMPLATES = [
+    'shop-home' => 'Shop: home', 'shop-category' => 'Shop: category', 's_commerce_product' => 'Shop: product (sCommerce)',
+    'shop-cart' => 'Shop: cart', 'shop-checkout' => 'Shop: checkout', 'shop-thank-you' => 'Shop: thank you',
+    'shop-pay' => 'Shop: pay', 'shop-account' => 'Shop: account', 'shop-login' => 'Shop: sign in', 'shop-page' => 'Shop: page',
+];
+
+/** Dolibarr services aDolibarr links its own lines to; GIFT-ADVANCE is the voucher liability of gift cards (0 % VAT). */
+const DOLIBARR_SERVICES = ['SHIPPING' => ['Delivery', VAT_RATE], 'ADJUSTMENT' => ['Price adjustment (EVO)', VAT_RATE],
+    'GIFT-ADVANCE' => ['Gift card sold (voucher liability)', 0]];
 
 const DELIVERIES = [
     'courier' => ['class' => 'Seiger\\sCommerce\\Delivery\\CourierDelivery', 'title' => 'Courier', 'cost' => '3.90',
         'description' => 'Delivered to your door in 1-2 working days.', 'dolibarr' => 'TRANS'],
-    'pickup' => ['class' => 'Seiger\\sCommerce\\Delivery\\PickupDelivery', 'title' => 'Store pickup', 'cost' => '0.00',
-        'description' => 'Pick up at Demo Shop, Obchodna 1, Bratislava.', 'dolibarr' => 'CATCH'],
+    'pickup' => ['class' => 'Seiger\\sCommerce\\Delivery\\PickupDelivery', 'title' => 'Pickup in Bratislava', 'cost' => '0.00',
+        'description' => 'Ready the next working day at Obchodna 1, Bratislava.', 'dolibarr' => 'CATCH'],
 ];
 
+/** Jana is the trusted test customer (her orders are test orders); Peter checks out as a guest. */
 const CUSTOMERS = [
     'jana' => ['email' => 'jana.test@example.test', 'first_name' => 'Jana', 'last_name' => 'Testova', 'phone' => '+421900000001',
-        'registered' => true, 'city' => 'Bratislava', 'address' => 'Obchodna 12', 'zip' => '81106'],
+        'registered' => true, 'city' => 'Bratislava', 'street' => 'Obchodna 12', 'zip' => '81106'],
     'peter' => ['email' => 'peter.guest@example.test', 'first_name' => 'Peter', 'last_name' => 'Guest', 'phone' => '+421900000002',
-        'registered' => false, 'city' => 'Kosice', 'address' => 'Hlavna 5', 'zip' => '04001'],
+        'registered' => false, 'city' => 'Kosice', 'street' => 'Hlavna 5', 'zip' => '04001'],
 ];
 
-/** The seed's own orders: physical with courier, mixed, and gift cards only (guest). */
+const MANAGER = ['username' => 'manager', 'email' => 'manager@example.test', 'name' => 'Mira Manager', 'role' => 'Shop manager'];
+
+/** aFina permissions of the shop manager: view and manage, never refund or capture. */
+const MANAGER_EXTRA_PERMISSIONS = ['afina_view', 'afina_manage', 'emcp', 'exec_module', 'stask', 'scommerce_payment_record'];
+
+/**
+ * The demo orders, placed through the storefront in this order (HOME-1001 ... once the database is fresh):
+ * a card order, a gift card purchase, a promo order paid partly with that gift card, a SEPA order,
+ * and a guest order (live: refused, the stand's live Stripe key is fake).
+ */
 const SEED_ORDERS = [
-    'DEMO-1001' => ['customer' => 'jana', 'delivery' => 'courier', 'items' => [['DEMO-MUG', 2], ['DEMO-TEE', 1]]],
-    'DEMO-1002' => ['customer' => 'jana', 'delivery' => 'courier', 'items' => [['DEMO-CAP', 1], ['GIFT-25', 1]]],
-    'DEMO-1003' => ['customer' => 'peter', 'delivery' => 'none', 'items' => [['GIFT-50', 1]]],
+    'card' => ['customer' => 'jana', 'delivery' => 'courier', 'method' => 'card', 'items' => [['HOME-MUG', 2], ['HOME-TOWEL-SAND', 1]]],
+    'giftcard' => ['customer' => 'jana', 'delivery' => 'courier', 'method' => 'card', 'items' => [['GIFT-50', 1], ['HOME-CANDLE', 1]]],
+    'partial' => ['customer' => 'jana', 'delivery' => 'pickup', 'method' => 'giftcard', 'promo' => PROMO_CODE, 'giftcard' => 'from:giftcard',
+        'rest' => 'card', 'items' => [['HOME-BLANKET', 1]]],
+    'sepa' => ['customer' => 'jana', 'delivery' => 'courier', 'method' => 'sepa_debit', 'items' => [['HOME-CUSHION', 1]]],
+    'guest' => ['customer' => 'peter', 'delivery' => 'pickup', 'method' => 'card', 'items' => [['HOME-MUG', 1]], 'expect' => 'unpaid'],
 ];
 
 $action = $argv[1] ?? 'seed';
@@ -93,10 +143,11 @@ function secretFile(string $env): string
     return $value !== '' ? $value : fail("$env is not readable");
 }
 
-/** @return array{status:int, json:mixed, body:string} */
-function http(string $method, string $url, array $headers = [], ?string $body = null, int $timeout = 30): array
+/** @return array{status:int, json:mixed, body:string, headers:array<string,string>} */
+function http(string $method, string $url, array $headers = [], ?string $body = null, int $timeout = 30, ?string $cookies = null): array
 {
     $ch = curl_init($url);
+    $responseHeaders = [];
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_HTTPHEADER => $headers,
@@ -104,7 +155,18 @@ function http(string $method, string $url, array $headers = [], ?string $body = 
         CURLOPT_TIMEOUT => $timeout,
         CURLOPT_CONNECTTIMEOUT => 5,
         CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$responseHeaders): int {
+            if (str_contains($line, ':')) {
+                [$k, $v] = explode(':', $line, 2);
+                $responseHeaders[strtolower(trim($k))] = trim($v);
+            }
+            return strlen($line);
+        },
     ]);
+    if ($cookies !== null) {
+        curl_setopt($ch, CURLOPT_COOKIEFILE, $cookies);
+        curl_setopt($ch, CURLOPT_COOKIEJAR, $cookies);
+    }
     if ($body !== null) {
         curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
     }
@@ -113,9 +175,9 @@ function http(string $method, string $url, array $headers = [], ?string $body = 
     $error = curl_error($ch);
     curl_close($ch);
     if ($raw === false) {
-        return ['status' => 0, 'json' => null, 'body' => $error];
+        return ['status' => 0, 'json' => null, 'body' => $error, 'headers' => []];
     }
-    return ['status' => $status, 'json' => json_decode((string) $raw, true), 'body' => (string) $raw];
+    return ['status' => $status, 'json' => json_decode((string) $raw, true), 'body' => (string) $raw, 'headers' => $responseHeaders];
 }
 
 function state(?array $merge = null): array
@@ -125,6 +187,7 @@ function state(?array $merge = null): array
         $state = array_replace_recursive($state, $merge);
         file_put_contents(STATE_FILE, json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . PHP_EOL);
         @chown(STATE_FILE, 'www-data');
+        @chmod(STATE_FILE, 0640);
     }
     return $state;
 }
@@ -138,10 +201,12 @@ function step(string $name, string ...$args): void
     }
 }
 
-/** @return mixed the JSON a step printed */
+/** @return mixed the JSON a step printed on its last line */
 function stepJson(string $name, string ...$args): mixed
 {
-    return json_decode(trim((string) shell_exec(stepCommand($name, ...$args))), true);
+    $out = trim((string) shell_exec(stepCommand($name, ...$args)));
+    $lines = explode("\n", $out);
+    return json_decode((string) end($lines), true);
 }
 
 function stepCommand(string $name, string ...$args): string
@@ -150,13 +215,20 @@ function stepCommand(string $name, string ...$args): string
         . ($args ? ' ' . implode(' ', array_map('escapeshellarg', $args)) : ''));
 }
 
+function artisan(string $command): string
+{
+    // Steps already run as www-data, where su would wait for a password.
+    $run = posix_geteuid() === 0 ? 'su -s /bin/sh www-data -c ' . escapeshellarg("php artisan $command") : "php artisan $command";
+    return (string) shell_exec("cd /var/www/html/core && $run 2>&1");
+}
+
 function deliverNow(): void
 {
-    shell_exec('cd /var/www/html/core && su -s /bin/sh www-data -c ' . escapeshellarg('php artisan afina:deliver --limit=100') . ' 2>&1');
+    artisan('afina:deliver --limit=100');
 }
 
 /** @template T @param callable():T $probe @return T|null */
-function waitFor(callable $probe, int $seconds): mixed
+function waitFor(callable $probe, int $seconds, int $pause = 2): mixed
 {
     $until = time() + $seconds;
     do {
@@ -164,7 +236,7 @@ function waitFor(callable $probe, int $seconds): mixed
         if ($value) {
             return $value;
         }
-        sleep(2);
+        sleep($pause);
     } while (time() < $until);
     return null;
 }
@@ -177,6 +249,28 @@ function money(string|float|int $amount): string
 function minor(string|float|int $amount): int
 {
     return (int) round(((float) $amount) * 100);
+}
+
+/** SKU of the catalogue product a (variant) SKU belongs to, and the cart option id of the variant. */
+function productOf(string $sku): array
+{
+    $sku = strtoupper($sku);
+    if (isset(CATALOGUE[$sku])) {
+        return [$sku, 0];
+    }
+    foreach (CATALOGUE as $product => $item) {
+        $index = array_search($sku, $item['variants'] ?? [], true);
+        if ($index !== false) {
+            return [$product, $index + 1];
+        }
+    }
+    fail("unknown SKU $sku; the catalogue has " . implode(', ', array_keys(CATALOGUE)) . ' and the towel colours '
+        . implode(', ', CATALOGUE['HOME-TOWEL']['variants']));
+}
+
+function publicUrl(): string
+{
+    return rtrim((string) getenv('EVO_PUBLIC_URL'), '/');
 }
 
 // ---------------------------------------------------------------- Dolibarr (over its REST API)
@@ -220,6 +314,24 @@ function dolibarrDictionary(string $dictionary, string $code): int
     fail("Dolibarr dictionary $dictionary has no code $code");
 }
 
+/**
+ * A "Gift card" payment type: aVoucher records a gift card payment as an aFina capture with the
+ * method code giftcard, which aDolibarr maps like any payment method. Dolibarr's REST API cannot add
+ * dictionary entries, so this one row goes in through its database.
+ */
+function dolibarrGiftCardType(): int
+{
+    $pdo = new PDO('mysql:host=' . (getenv('DOLIBARR_DB_HOST') ?: 'dolibarr-db') . ';dbname=dolibarr;charset=utf8mb4', 'dolibarr',
+        secretFile('DOLIBARR_DB_PASSWORD_FILE'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $find = $pdo->prepare("SELECT id FROM llx_c_paiement WHERE code = 'GIFT' AND entity = 1");
+    $find->execute();
+    if (!($id = (int) $find->fetchColumn())) {
+        $pdo->exec("INSERT INTO llx_c_paiement (entity, code, libelle, type, active, position) VALUES (1, 'GIFT', 'Gift card', 2, 1, 0)");
+        $id = (int) $pdo->lastInsertId();
+    }
+    return $id;
+}
+
 function dolibarrSetup(): void
 {
     $login = waitFor(static function () {
@@ -235,17 +347,23 @@ function dolibarrSetup(): void
 
     $products = [];
     foreach (CATALOGUE as $sku => $item) {
-        $products[$item['dolibarr']] = [$item['title'], $item['price'], !empty($item['virtual']) ? 1 : 0];
+        if (!empty($item['virtual'])) {
+            continue; // gift cards go to the voucher liability service
+        }
+        foreach ($item['variants'] ?? [$item['dolibarr'] ?? $sku] as $i => $ref) {
+            $label = isset($item['variants']) ? $item['title'] . ', ' . ['sage', 'sand', 'chalk white'][$i] : $item['title'];
+            $products[$ref] = [$label, $item['price'], 0, VAT_RATE];
+        }
     }
-    foreach (DOLIBARR_SERVICES as $ref => $label) {
-        $products[$ref] = [$label, '0', 1];
+    foreach (DOLIBARR_SERVICES as $ref => [$label, $rate]) {
+        $products[$ref] = [$label, '0', 1, $rate];
     }
     $ids = [];
-    foreach ($products as $ref => [$label, $price, $type]) {
+    foreach ($products as $ref => [$label, $price, $type, $rate]) {
         $id = dolibarrFind('products', "(t.ref:=:'$ref')");
         if ($id === null) {
             $created = dolibarr('POST', 'products', ['ref' => $ref, 'label' => $label, 'price' => (float) $price,
-                'price_base_type' => 'TTC', 'tva_tx' => VAT_RATE, 'status' => 1, 'status_buy' => 1, 'type' => $type]);
+                'price_base_type' => 'TTC', 'tva_tx' => $rate, 'status' => 1, 'status_buy' => 1, 'type' => $type]);
             $id = (int) ($created['json'] ?: fail("product $ref: " . $created['body']));
             if ($type === 0) {
                 dolibarr('POST', 'stockmovements', ['product_id' => $id, 'warehouse_id' => $warehouse, 'qty' => 100,
@@ -255,16 +373,27 @@ function dolibarrSetup(): void
         $ids[$ref] = $id;
     }
 
-    $codes = ['card' => dolibarrDictionary('payment_types', 'CB')];
+    $codes = ['card' => dolibarrDictionary('payment_types', 'CB'), 'sepa_debit' => dolibarrDictionary('payment_types', 'PRE'),
+        'giftcard' => dolibarrGiftCardType()];
     foreach (DELIVERIES as $name => $delivery) {
         $codes[$name] = dolibarrDictionary('shipping_methods', $delivery['dolibarr']);
     }
     state(['dolibarr' => ['warehouse_id' => $warehouse, 'products' => $ids, 'codes' => $codes]]);
-    say("Dolibarr: warehouse $warehouse; products " . implode(', ', array_keys($ids)) . '; payment type CB ' . $codes['card']
-        . ', shipping modes ' . implode(', ', array_map(static fn($n) => DELIVERIES[$n]['dolibarr'] . ' ' . $codes[$n], array_keys(DELIVERIES))));
+    say("Dolibarr: warehouse $warehouse; products " . implode(', ', array_keys($ids)));
+    say("Dolibarr: payment types card CB {$codes['card']}, sepa_debit PRE {$codes['sepa_debit']}, giftcard GIFT {$codes['giftcard']};"
+        . ' shipping modes ' . implode(', ', array_map(static fn($n) => DELIVERIES[$n]['dolibarr'] . ' ' . $codes[$n], array_keys(DELIVERIES))));
 }
 
 // ------------------------------------------------------------------------ Stripe (stripe-mock)
+
+/** Posts a raw Stripe event body, signed like Stripe does: t=<time>,v1=HMAC-SHA256(whsec, "t.body"). */
+function postWebhook(string $body): array
+{
+    $t = time();
+    $signature = hash_hmac('sha256', "$t.$body", secretFile('STRIPE_WEBHOOK_SECRET_FILE'));
+    $url = 'http://' . (getenv('EVO_WEB_HOST') ?: 'evo') . '/afina/finance/webhooks/' . state()['connections']['stripe']['public_id'];
+    return http('POST', $url, ['Content-Type: application/json', "Stripe-Signature: t=$t,v1=$signature"], $body);
+}
 
 function stripe(string $method, string $path, array $form = []): array
 {
@@ -274,23 +403,98 @@ function stripe(string $method, string $path, array $form = []): array
     return $r['status'] === 200 ? $r['json'] : fail("stripe-mock $path: HTTP {$r['status']} {$r['body']}");
 }
 
-/** Card 4242 on stripe-mock: a PaymentMethod and a confirmed PaymentIntent, whose id the webhook carries. */
-function cardPayment(int $amountMinor): string
+/** The shop without sCommerce has its own connection: the seed pays with card 4242 and signs the webhook itself. */
+function noscWebhook(string $paymentId, string $session, int $amountMinor): array
 {
-    $method = stripe('POST', 'payment_methods', ['type' => 'card', 'card' => ['number' => '4242424242424242',
-        'exp_month' => 12, 'exp_year' => (int) date('Y') + 2, 'cvc' => '123']]);
-    $intent = stripe('POST', 'payment_intents', ['amount' => $amountMinor, 'currency' => 'eur',
-        'payment_method' => $method['id'], 'confirm' => 'true']);
-    return (string) $intent['id'];
+    $pm = stripe('POST', 'payment_methods', ['type' => 'card', 'card' => ['number' => '4242424242424242', 'exp_month' => 12,
+        'exp_year' => (int) date('Y') + 2, 'cvc' => '123']]);
+    $pi = stripe('POST', 'payment_intents', ['amount' => $amountMinor, 'currency' => 'eur', 'payment_method' => $pm['id'], 'confirm' => 'true']);
+    $event = ['id' => 'evt_demo_' . substr(hash('sha256', $paymentId), 0, 24), 'object' => 'event', 'api_version' => '2026-11-18.endive',
+        'type' => 'checkout.session.completed', 'livemode' => false, 'created' => time(),
+        'data' => ['object' => ['id' => $session, 'object' => 'checkout.session', 'mode' => 'payment', 'status' => 'complete',
+            'payment_status' => 'paid', 'payment_intent' => $pi['id'], 'amount_total' => $amountMinor, 'currency' => 'eur',
+            'client_reference_id' => $paymentId, 'metadata' => ['afina_payment_id' => $paymentId]]]];
+    return postWebhook(json_encode($event, JSON_UNESCAPED_SLASHES));
 }
 
-/** Posts a raw Stripe event body, signed like Stripe does: t=<time>,v1=HMAC-SHA256(whsec, "t.body"). */
-function postWebhook(string $body): array
+function checkoutMock(): string
 {
-    $t = time();
-    $signature = hash_hmac('sha256', "$t.$body", secretFile('STRIPE_WEBHOOK_SECRET_FILE'));
-    $url = 'http://' . (getenv('EVO_WEB_HOST') ?: 'evo') . '/afina/finance/webhooks/' . state()['connections']['stripe']['public_id'];
-    return http('POST', $url, ['Content-Type: application/json', "Stripe-Signature: t=$t,v1=$signature"], $body);
+    return rtrim((string) (getenv('STRIPE_CHECKOUT_URL') ?: 'http://stripe-checkout:8080'), '/');
+}
+
+/** What the customer does on the Checkout mock's pay page: pay (card, or SEPA submitted), then SEPA settles. */
+/** Pays a Checkout Session on the mock; returns the URL Checkout sends the customer back to. */
+function mockPay(string $session, bool $sepa): ?string
+{
+    $r = http('POST', checkoutMock() . "/pay/$session", ['Content-Type: application/x-www-form-urlencoded'], 'action=pay');
+    if (!in_array($r['status'], [200, 303], true)) {
+        fail("Checkout mock pay: HTTP {$r['status']} " . substr($r['body'], 0, 300));
+    }
+    $back = $r['headers']['location'] ?? null;
+    if ($sepa) {
+        $r = http('POST', checkoutMock() . "/pay/$session", ['Content-Type: application/x-www-form-urlencoded'], 'action=confirm');
+        in_array($r['status'], [200, 303], true) || fail("Checkout mock confirm: HTTP {$r['status']}");
+    }
+    if ($back !== null) {
+        say("  Stripe mock: paid, the customer returns to $back");
+        str_starts_with($back, publicUrl() . '/thank-you/?order=') || fail('Stripe Checkout does not return to the storefront thank-you page');
+    }
+    $stored = http('GET', checkoutMock() . "/sessions/$session")['json'] ?? [];
+    foreach ((array) ($stored['log'] ?? []) as $hook) {
+        say("  Stripe mock: signed {$hook['event']} -> aFina webhook HTTP {$hook['status']}");
+        $hook['status'] === 200 || fail('the aFina webhook refused the event: ' . ($hook['response'] ?? ''));
+    }
+    return $back;
+}
+
+// ------------------------------------------------------------- the storefront, like a browser
+
+/** A browser on the storefront: one cookie jar (one EVO session). */
+final class Shopper
+{
+    private string $jar;
+    private string $base;
+
+    public function __construct(public readonly string $name)
+    {
+        $this->jar = tempnam(sys_get_temp_dir(), 'shop');
+        $this->base = 'http://' . (getenv('EVO_WEB_HOST') ?: 'evo');
+    }
+
+    public function get(string $path): array
+    {
+        return http('GET', $this->base . $path, ['Accept: text/html'], null, 30, $this->jar);
+    }
+
+    public function token(): string
+    {
+        $page = $this->get('/');
+        preg_match('~<meta name="csrf-token" content="([^"]*)"~', $page['body'], $m) || fail("no CSRF token on the home page (HTTP {$page['status']})");
+        return html_entity_decode($m[1]);
+    }
+
+    public function json(string $path, array $data): array
+    {
+        return http('POST', $this->base . $path, ['Content-Type: application/json', 'Accept: application/json',
+            'X-CSRF-TOKEN: ' . $this->token()], json_encode($data), 60, $this->jar);
+    }
+
+    public function form(string $path, array $data, bool $withToken = true): array
+    {
+        if ($withToken) {
+            $data['_token'] = $this->token();
+        }
+        return http('POST', $this->base . $path, ['Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'],
+            http_build_query($data), 60, $this->jar);
+    }
+
+    public function login(string $login, string $password): void
+    {
+        $r = $this->form('/asocialauth/credentials/login', ['login' => $login, 'password' => $password, 'return' => '/account/']);
+        $account = $this->get('/account/');
+        str_contains($account['body'], 'Signed in as') || fail("$login could not sign in (login HTTP {$r['status']}: "
+            . substr(strip_tags($r['body']), 0, 200) . ')');
+    }
 }
 
 // ------------------------------------------------------------------------- EVO-side steps
@@ -320,22 +524,22 @@ function mappings(): \Elcreator\aFina\Mappings\MappingRepository
     return app(\Elcreator\aFina\Mappings\MappingRepository::class);
 }
 
-function connection(string $provider, string $account): \Elcreator\aFina\Connections\Connection
+function connection(string $provider, string $account, string $environment = 'test'): \Elcreator\aFina\Connections\Connection
 {
     foreach (connections()->list($provider) as $existing) {
-        if ($existing->accountKey() === $account && $existing->environment() === 'test') {
+        if ($existing->accountKey() === $account && $existing->environment() === $environment) {
             return $existing;
         }
     }
     return connections()->upsert(match ($provider) {
-        'stripe' => new \Elcreator\aFina\Connections\ConnectionChange('stripe', 'payment', 'test', $account, 'active',
-            ['account_id' => $account, 'environment' => 'test']),
+        'stripe' => new \Elcreator\aFina\Connections\ConnectionChange('stripe', 'payment', $environment, $account, 'active',
+            ['account_id' => $account, 'environment' => $environment]),
         'dolibarr' => new \Elcreator\aFina\Connections\ConnectionChange('dolibarr', 'erp', 'test', $account, 'active',
             ['base_url' => (string) getenv('DOLIBARR_URL'), 'allow_http' => true, 'site' => SITE]),
     });
 }
 
-function putMapping(string $domain, string $key, int|float|string $value): void
+function putMapping(string $domain, string $key, int|float|string|array $value): void
 {
     $dolibarr = state()['connections']['dolibarr']['id'];
     $current = mappings()->getExact(new \Elcreator\aFina\Mappings\MappingQuery($domain, $key, $dolibarr, 'test'));
@@ -344,28 +548,147 @@ function putMapping(string $domain, string $key, int|float|string $value): void
     }
 }
 
-/** The registered customer: an EVO web user (role 0) with its attributes. */
-function customerId(string $key): int
+function setting(string $name, string $value): void
 {
-    $c = CUSTOMERS[$key];
-    if (!$c['registered']) {
-        return 0;
-    }
-    $id = db()->table('users')->where('username', $c['email'])->value('id');
+    db()->table('system_settings')->updateOrInsert(['setting_name' => $name], ['setting_value' => $value]);
+}
+
+function templateId(string $alias): int
+{
+    return (int) db()->table('site_templates')->where('templatealias', $alias)->value('id');
+}
+
+/** A document, found by alias and parent; created or updated to the given fields. */
+function page(string $alias, int $parent, array $fields): int
+{
+    $now = time();
+    $fields += ['published' => 1, 'cacheable' => 0, 'searchable' => 1, 'richtext' => 0, 'hidemenu' => 0, 'isfolder' => 0,
+        'type' => 'document', 'contentType' => 'text/html', 'alias_visible' => 1, 'editedon' => $now];
+    $id = db()->table('site_content')->where('alias', $alias)->where('parent', $parent)->where('deleted', 0)->value('id');
     if ($id === null) {
-        $id = db()->table('users')->insertGetId(['username' => $c['email'],
-            'password' => password_hash(bin2hex(random_bytes(12)), PASSWORD_DEFAULT), 'cachepwd' => '', 'refresh_token' => '',
-            'access_token' => '', 'valid_to' => null, 'verified_key' => '']);
-        db()->table('user_attributes')->insert(['internalKey' => $id, 'fullname' => "{$c['first_name']} {$c['last_name']}",
-            'first_name' => $c['first_name'], 'last_name' => $c['last_name'], 'email' => $c['email'], 'phone' => $c['phone'],
-            'city' => $c['city'], 'street' => $c['address'], 'zip' => $c['zip'], 'country' => 'SK',
-            'role' => 0, 'verified' => 1, 'createdon' => time(), 'editedon' => time()]);
+        $id = db()->table('site_content')->insertGetId($fields + ['alias' => $alias, 'parent' => $parent, 'createdon' => $now,
+            'publishedon' => $now, 'content' => '', 'introtext' => '', 'createdby' => 1, 'editedby' => 1, 'publishedby' => 1]);
+    } else {
+        db()->table('site_content')->where('id', $id)->update($fields);
     }
     return (int) $id;
 }
 
+/** Templates (aLatteX file templates in views/), pages, categories, and the site settings. */
+function stepSite(): void
+{
+    foreach (TEMPLATES as $alias => $name) {
+        if (templateId($alias) === 0) {
+            db()->table('site_templates')->insert(['templatename' => $name, 'templatealias' => $alias, 'description' => 'views/' . $alias . '.latte',
+                'content' => '', 'selectable' => 1, 'createdon' => time(), 'editedon' => time()]);
+        }
+        // Template code lives in views/<alias>.latte, pinned to Latte (Evolution CMS 3.5 template source "file").
+        $schema = db()->getSchemaBuilder();
+        db()->table('site_templates')->where('templatealias', $alias)->update(array_filter([
+            'templatesource' => $schema->hasColumn('site_templates', 'templatesource') ? 'file' : null,
+            'templatefileextension' => $schema->hasColumn('site_templates', 'templatefileextension') ? 'latte' : null]));
+    }
+    $root = 1;
+    // The start page's alias stays out of the category and product URLs (/kitchen/home-mug/).
+    db()->table('site_content')->where('id', $root)->update(['pagetitle' => 'Hearth & Co.', 'longtitle' => 'Home goods, made to last',
+        'alias' => 'home', 'alias_visible' => 0,
+        'template' => templateId('shop-home'), 'cacheable' => 0, 'published' => 1, 'content' => '', 'editedon' => time()]);
+    $categories = [];
+    $i = 1;
+    foreach (CATEGORIES as $alias => $c) {
+        $categories[$alias] = page($alias, $root, ['pagetitle' => $c['title'], 'introtext' => $c['intro'], 'isfolder' => 1,
+            'template' => templateId('shop-category'), 'menuindex' => $i++]);
+    }
+    $pages = [];
+    foreach (PAGES as $alias => [$title, $template]) {
+        $pages[$alias] = page($alias, 0, ['pagetitle' => $title, 'template' => templateId($template), 'hidemenu' => 1, 'menuindex' => 50 + $i++,
+            'searchable' => $alias === 'not-found' ? 0 : 1,
+            'content' => $alias === 'not-found' ? '<p>We could not find this page. <a href="/">Back to the shop</a>.</p>' : '']);
+    }
+    $settings = [
+        'site_name' => 'Hearth & Co.', 'friendly_urls' => '1', 'use_alias_path' => '1', 'friendly_url_suffix' => '/',
+        'chunk_processor' => 'aLatteX', 'error_page' => (string) $pages['not-found'], 'unauthorized_page' => (string) $pages['login'],
+        'site_start' => (string) $root, 'server_protocol' => 'http',
+        // Every mail of the shop goes to Mailpit.
+        'email_method' => 'smtp', 'smtp_host' => 'mailpit', 'smtp_port' => '1025', 'smtp_auth' => '0', 'smtp_secure' => 'none',
+        'smtp_autotls' => '0', 'emailsender' => 'shop@hearth.example.test',
+    ];
+    foreach ($settings as $name => $value) {
+        setting($name, $value);
+    }
+    evo()->clearCache('full');
+    state(['evo' => ['categories' => $categories, 'pages' => $pages]]);
+    say('EVO: Latte templates ' . implode(', ', array_keys(TEMPLATES)) . '; categories ' . implode(', ', array_keys($categories))
+        . '; pages ' . implode(', ', array_keys($pages)) . '; chunk processor aLatteX; mail to Mailpit');
+}
+
+/** A simple product picture drawn with GD (the stand's own artwork, no third-party photos). */
+function drawProduct(string $file, string $shape, string $background, string $accent, string $label): void
+{
+    $w = 800;
+    $img = imagecreatetruecolor($w, $w);
+    $rgb = static fn(string $hex) => array_map('hexdec', str_split(ltrim($hex, '#'), 2));
+    $c = static fn(string $hex, int $alpha = 0) => imagecolorallocatealpha($img, ...[...$rgb($hex), $alpha]);
+    $bg = $rgb($background);
+    $light = sprintf('#%02x%02x%02x', min(255, $bg[0] + 40), min(255, $bg[1] + 40), min(255, $bg[2] + 40));
+    imagefilledrectangle($img, 0, 0, $w, $w, $c($light));
+    imagefilledrectangle($img, 0, 560, $w, $w, $c($background));
+    $main = $c($accent);
+    $shade = $c('#000000', 100);
+    imagefilledellipse($img, 400, 600, 420, 60, $shade);
+    switch ($shape) {
+        case 'mug':
+            imagefilledrectangle($img, 270, 300, 500, 590, $main);
+            imagesetthickness($img, 28);
+            imagearc($img, 520, 440, 120, 150, 270, 90, $main);
+            break;
+        case 'candle':
+            imagefilledrectangle($img, 300, 330, 500, 590, $main);
+            imagefilledrectangle($img, 300, 330, 500, 360, $c('#ffffff', 70));
+            imagesetthickness($img, 5);
+            imageline($img, 400, 330, 400, 290, $c('#2b2723'));
+            imagefilledellipse($img, 400, 270, 34, 60, $c('#e8a94a'));
+            break;
+        case 'towel':
+            imagefilledrectangle($img, 230, 250, 570, 590, $main);
+            for ($y = 270; $y < 590; $y += 24) {
+                imageline($img, 230, $y, 570, $y, $c('#000000', 115));
+            }
+            imagefilledrectangle($img, 230, 520, 570, 545, $c('#ffffff', 80));
+            break;
+        case 'cushion':
+            imagefilledpolygon($img, [220, 330, 400, 280, 580, 330, 600, 590, 200, 590], $main);
+            imagefilledellipse($img, 400, 440, 30, 30, $c('#000000', 100));
+            break;
+        case 'blanket':
+            for ($i = 0; $i < 4; $i++) {
+                imagefilledrectangle($img, 200, 470 - $i * 50, 600, 510 - $i * 50, $i % 2 ? $c($background) : $main);
+            }
+            imagefilledrectangle($img, 200, 510, 600, 590, $main);
+            break;
+        case 'vase':
+            imagefilledellipse($img, 400, 480, 260, 240, $main);
+            imagefilledrectangle($img, 350, 230, 450, 400, $main);
+            imagefilledellipse($img, 400, 232, 120, 30, $c('#000000', 90));
+            break;
+        case 'gift':
+            imagefilledrectangle($img, 160, 300, 640, 590, $main);
+            imagefilledrectangle($img, 380, 300, 420, 590, $c($background));
+            imagefilledrectangle($img, 160, 420, 640, 455, $c($background));
+            break;
+    }
+    $font = 5;
+    imagestring($img, $font, 40, 40, 'Hearth & Co.', $c('#2b2723'));
+    imagestring($img, $font, 40, 740, $label, $c('#2b2723'));
+    @mkdir(dirname($file), 0775, true);
+    imagejpeg($img, $file, 86);
+    imagedestroy($img);
+}
+
+/** Catalogue (sCommerce products, categories, sGallery photos, sSeo meta), deliveries, people. */
 function stepShop(): void
 {
+    $categories = state()['evo']['categories'];
     $products = [];
     foreach (CATALOGUE as $sku => $item) {
         $product = \Seiger\sCommerce\Models\sProduct::query()->where('sku', $sku)->first() ?? new \Seiger\sCommerce\Models\sProduct();
@@ -378,13 +701,40 @@ function stepShop(): void
         $product->mode = !empty($item['virtual']) ? \Seiger\sCommerce\Models\sProduct::MODE_VIRTUAL : \Seiger\sCommerce\Models\sProduct::MODE_SIMPLE;
         $product->inventory = !empty($item['virtual']) ? 0 : max(100, (int) $product->inventory);
         $product->save();
-        db()->table('s_product_translates')->updateOrInsert(['product' => $product->id, 'lang' => 'base'],
-            ['pagetitle' => $item['title'], 'created_at' => now(), 'updated_at' => now()]);
-        if (isset($item['weight'])) {
-            productAttribute((int) $product->id, 'weight', (string) $item['weight']);
+        $id = (int) $product->id;
+
+        db()->table('s_product_translates')->updateOrInsert(['product' => $id, 'lang' => 'base'], ['pagetitle' => $item['title'],
+            'introtext' => $item['intro'], 'content' => '<p>' . htmlspecialchars($item['intro']) . '</p><p>Every Hearth &amp; Co. piece is a demo product of evo-shop-demo; nothing is shipped.</p>',
+            'created_at' => now(), 'updated_at' => now()]);
+        foreach ($item['categories'] as $position => $alias) {
+            db()->table('s_product_category')->updateOrInsert(['product' => $id, 'category' => $categories[$alias]],
+                productCategoryFields($position));
         }
+        if (isset($item['weight'])) {
+            productAttribute($id, 'weight', (string) $item['weight']);
+        }
+
+        // Photos: one per towel colour, else a front and a second view; the first is the cover.
+        $files = [];
+        $colours = $item['colours'];
+        $views = isset($item['variants']) ? $colours : [$colours[0], $colours[1]];
+        foreach ($views as $n => $colour) {
+            $file = strtolower($sku) . '-' . ($n + 1) . '.jpg';
+            $path = "/var/www/html/assets/sgallery/product/$id/$file";
+            if (!is_file($path)) {
+                $label = $item['title'] . (isset($item['variants']) ? ' - ' . ['Sage', 'Sand', 'Chalk white'][$n] : '');
+                drawProduct($path, $item['shape'], isset($item['variants']) ? '#e9dfd1' : $colours[1 - $n], isset($item['variants']) ? $colour : $colour, $label);
+            }
+            $files[] = $file;
+        }
+        galleryRows($id, $files, $item['title']);
+        $product->cover = "assets/sgallery/product/$id/{$files[0]}";
+        $product->save();
+        seoMeta($id, $item);
+
         $fulfilment = fulfilment($product);
-        $products[$sku] = ['id' => (int) $product->id, 'shipping' => $fulfilment['shipping'], 'inventory' => $fulfilment['inventory']];
+        $products[$sku] = ['id' => $id, 'shipping' => $fulfilment['shipping'], 'inventory' => $fulfilment['inventory'],
+            'url' => (string) $product->link];
     }
 
     foreach (DELIVERIES as $name => $d) {
@@ -398,22 +748,105 @@ function stepShop(): void
         $method->cost = (float) $d['cost'];
         $method->currency = 'EUR';
         $method->settings = json_encode($name === 'pickup'
-            ? ['info' => $d['description'], 'locations' => [['address' => 'Demo Shop, Obchodna 1, Bratislava']]]
+            ? ['info' => $d['description'], 'locations' => [['address' => 'Hearth & Co., Obchodna 1, Bratislava']]]
             : ['info' => $d['description'], 'cities' => []], JSON_UNESCAPED_UNICODE);
         $method->save();
     }
 
-    $customers = [];
-    foreach (array_keys(CUSTOMERS) as $key) {
-        $customers[$key] = customerId($key);
-    }
-    state(['evo' => ['products' => $products, 'customers' => $customers]]);
+    $jana = webUser(CUSTOMERS['jana'], secretFile('JANA_PASSWORD_FILE'));
+    [$role, $manager] = shopManager();
+    state(['evo' => ['products' => $products, 'customers' => ['jana' => $jana, 'peter' => 0], 'manager' => ['id' => $manager, 'role' => $role]]]);
     foreach ($products as $sku => $p) {
-        say(sprintf('sCommerce: %-11s #%-2d %-24s %6s EUR  %s', $sku, $p['id'], CATALOGUE[$sku]['title'], CATALOGUE[$sku]['price'],
-            $p['shipping'] ? 'physical, shipped' : 'virtual: no shipping, no inventory'));
+        say(sprintf('sCommerce: %-12s #%-2d %-26s %6s EUR  %s', $sku, $p['id'], CATALOGUE[$sku]['title'], CATALOGUE[$sku]['price'], $p['url']));
     }
+    say('sCommerce: towel colours HOME-TOWEL-SAGE/SAND/WHITE (cart options 1-3); photos in sGallery; meta in sSeo');
     say('sCommerce: delivery methods courier (' . DELIVERIES['courier']['cost'] . ' EUR) and pickup (free)');
-    say('EVO: registered customer ' . CUSTOMERS['jana']['email'] . " (#{$customers['jana']}); guest " . CUSTOMERS['peter']['email']);
+    say('EVO: customer ' . CUSTOMERS['jana']['email'] . " (#$jana, trusted test customer); guest " . CUSTOMERS['peter']['email']);
+    say('EVO: manager user ' . MANAGER['username'] . " (#$manager), role " . MANAGER['role'] . " (#$role) with " . implode(', ', MANAGER_EXTRA_PERMISSIONS));
+}
+
+/** Pivot fields of s_product_category, whose columns differ between sCommerce versions. */
+function productCategoryFields(int $position): array
+{
+    $fields = [];
+    $schema = db()->getSchemaBuilder();
+    if ($schema->hasColumn('s_product_category', 'position')) {
+        $fields['position'] = $position;
+    }
+    if ($schema->hasColumn('s_product_category', 'scope')) {
+        $fields['scope'] = $position === 0 ? 'primary' : 'secondary';
+    }
+    return $fields;
+}
+
+function galleryRows(int $productId, array $files, string $title): void
+{
+    if (!db()->getSchemaBuilder()->hasTable('s_galleries')) {
+        return;
+    }
+    foreach ($files as $position => $file) {
+        $row = ['parent' => $productId, 'item_type' => 'product', 'file' => $file];
+        $id = db()->table('s_galleries')->where($row)->value('id');
+        if ($id === null) {
+            $id = db()->table('s_galleries')->insertGetId($row + ['block' => '1', 'position' => $position, 'type' => 'image',
+                'created_at' => now(), 'updated_at' => now()]);
+        }
+        if (db()->getSchemaBuilder()->hasTable('s_gallery_fields')) {
+            db()->table('s_gallery_fields')->updateOrInsert(['key' => $id, 'lang' => 'base'],
+                ['alt' => $title, 'title' => $title, 'created_at' => now(), 'updated_at' => now()]);
+        }
+    }
+}
+
+function seoMeta(int $productId, array $item): void
+{
+    if (!class_exists(\Seiger\sSeo\Facades\sSeo::class)) {
+        return;
+    }
+    \Seiger\sSeo\Facades\sSeo::updateSeoFields(['resource_id' => $productId, 'resource_type' => 'product', 'lang' => 'base',
+        'meta_title' => $item['title'] . ' · Hearth & Co.', 'meta_description' => $item['intro'], 'robots' => 'index,follow']);
+}
+
+/** A registered storefront customer: an EVO web user (role 0) who can sign in (verified). */
+function webUser(array $c, string $password, ?string $username = null): int
+{
+    $username ??= $c['email'];
+    $id = db()->table('users')->where('username', $username)->value('id');
+    $hash = evo()->getPasswordHash()->HashPassword($password);
+    if ($id === null) {
+        $id = db()->table('users')->insertGetId(['username' => $username, 'password' => $hash, 'cachepwd' => '',
+            'refresh_token' => '', 'access_token' => '', 'valid_to' => null, 'verified_key' => '']);
+        db()->table('user_attributes')->insert(['internalKey' => $id, 'fullname' => "{$c['first_name']} {$c['last_name']}",
+            'first_name' => $c['first_name'], 'last_name' => $c['last_name'], 'email' => $c['email'], 'phone' => $c['phone'],
+            'mobilephone' => '', 'city' => $c['city'], 'street' => $c['street'], 'zip' => $c['zip'], 'country' => 'SK', 'state' => '',
+            'fax' => '', 'photo' => '', 'sessionid' => '', 'role' => 0, 'verified' => 1, 'createdon' => time(), 'editedon' => time()]);
+    } else {
+        db()->table('users')->where('id', $id)->update(['password' => $hash]);
+    }
+    return (int) $id;
+}
+
+/** The "Shop manager" role (the Publisher role's permissions plus the shop's) and its user. */
+function shopManager(): array
+{
+    $role = db()->table('user_roles')->where('name', MANAGER['role'])->value('id');
+    if ($role === null) {
+        $role = db()->table('user_roles')->insertGetId(['name' => MANAGER['role'],
+            'description' => 'Orders, catalogue and aFina payments (view and manage; no refunds or captures)']);
+    }
+    $publisher = (int) (db()->table('user_roles')->where('name', 'Publisher')->value('id') ?? 3);
+    $permissions = array_unique(array_merge(
+        db()->table('role_permissions')->where('role_id', $publisher)->pluck('permission')->all(), MANAGER_EXTRA_PERMISSIONS));
+    $permissions = array_values(array_diff($permissions, ['afina_refund', 'afina_capture']));
+    foreach ($permissions as $permission) {
+        db()->table('role_permissions')->updateOrInsert(['role_id' => $role, 'permission' => $permission], ['updated_at' => now()]);
+    }
+    db()->table('role_permissions')->where('role_id', $role)->whereIn('permission', ['afina_refund', 'afina_capture'])->delete();
+
+    $user = webUser(['email' => MANAGER['email'], 'first_name' => 'Mira', 'last_name' => 'Manager', 'phone' => '', 'city' => '',
+        'street' => '', 'zip' => ''], secretFile('MANAGER_PASSWORD_FILE'), MANAGER['username']);
+    db()->table('user_attributes')->where('internalKey', $user)->update(['role' => $role, 'fullname' => MANAGER['name']]);
+    return [(int) $role, $user];
 }
 
 /** @return array{shipping: bool, inventory: bool} what sCommerce decides for a line of this product */
@@ -437,7 +870,7 @@ function productAttribute(int $productId, string $alias, string $value): void
         ['valueid' => 0, 'value' => $value]);
 }
 
-/** The Stripe and Dolibarr test connections and the Dolibarr mappings. */
+/** Stripe (test and live), Dolibarr, the Dolibarr mappings, and the sCommerce payment methods. */
 function stepConnections(): void
 {
     $stripe = connection('stripe', STRIPE_ACCOUNT);
@@ -445,201 +878,162 @@ function stepConnections(): void
         connections()->replaceCredentials($stripe->id(), $stripe->credentialsRevision(), [
             'secret_key' => secretFile('STRIPE_SECRET_KEY_FILE'), 'webhook_secret' => secretFile('STRIPE_WEBHOOK_SECRET_FILE')]);
     }
+    // aFina adds sCommerce methods only from a live connection. Its key is fake and api.stripe.com
+    // resolves to nowhere on the stand: live (guest) payments are refused, test orders use the test one.
+    $live = connection('stripe', STRIPE_ACCOUNT, 'live');
+    if (connections()->credentials($live->id()) === []) {
+        connections()->replaceCredentials($live->id(), $live->credentialsRevision(), [
+            'secret_key' => 'sk_live_' . str_repeat('0', 8) . 'fake_demo_key_never_valid', 'webhook_secret' => 'whsec_fake_live_demo']);
+    }
     $dolibarr = connection('dolibarr', DOLIBARR_ACCOUNT);
     $key = state()['dolibarr']['api_key'];
     if ((connections()->credentials($dolibarr->id())['api_key'] ?? null) !== $key) {
         connections()->replaceCredentials($dolibarr->id(), $dolibarr->credentialsRevision(), ['api_key' => $key]);
     }
     state(['connections' => ['stripe' => ['id' => $stripe->id(), 'public_id' => $stripe->publicId()],
+        'stripe_live' => ['id' => $live->id(), 'public_id' => $live->publicId()],
         'dolibarr' => ['id' => $dolibarr->id(), 'public_id' => $dolibarr->publicId()]]]);
 
     $codes = state()['dolibarr']['codes'];
-    putMapping('payment_method', 'card', $codes['card']);
+    foreach (['card', 'sepa_debit', 'giftcard'] as $method) {
+        putMapping('payment_method', $method, $codes[$method]);
+    }
     foreach (array_keys(DELIVERIES) as $name) {
         putMapping('shipping_method', $name, $codes[$name]);
     }
     putMapping('tax_rate', 'SK', VAT_RATE);
     putMapping('tax_rate', '*', VAT_RATE);
     putMapping('warehouse', 'default', state()['dolibarr']['warehouse_id']);
-    foreach (CATALOGUE as $sku => $item) {
-        if (!empty($item['mapped'])) {
-            putMapping('product_sku', $sku, state()['dolibarr']['products'][$item['dolibarr']]);
-        }
-    }
+    putMapping('voucher_product', '*', state()['dolibarr']['products']['GIFT-ADVANCE']);
 
-    say("aFina: Stripe connection {$stripe->id()} (test, webhook /afina/finance/webhooks/{$stripe->publicId()})");
-    say("aFina: Dolibarr connection {$dolibarr->id()} (test); mappings payment_method card -> CB, shipping_method courier -> TRANS,"
-        . ' pickup -> CATCH, tax_rate SK/* -> ' . VAT_RATE . ' %, warehouse default, product_sku DEMO-SOCKS -> SOCKS-MERINO;'
-        . ' DEMO-POSTER left unmapped (scenario 4)');
+    say("aFina: Stripe test connection {$stripe->id()} (webhook /afina/finance/webhooks/{$stripe->publicId()}),"
+        . " live connection {$live->id()} (fake key: live payments are refused on the stand)");
+    say("aFina: Dolibarr connection {$dolibarr->id()} (test); mappings payment_method card -> CB, sepa_debit -> PRE, giftcard -> GIFT,"
+        . ' shipping_method courier -> TRANS, pickup -> CATCH, tax_rate SK/* -> ' . VAT_RATE . ' %, warehouse default,'
+        . ' voucher_product * -> GIFT-ADVANCE; HOME-VASE (Dolibarr VASE-STONE) left unmapped');
 }
 
-/** Creates the order from a spec (JSON): ref, customer, delivery, items. */
-function stepOrder(string $specJson): void
+/** The payment methods, in checkout order: card, SEPA (both from the live Stripe connection), gift card. */
+function paymentMethods(): void
 {
-    $spec = json_decode($specJson, true);
-    $state = state();
-    $order = \Seiger\sCommerce\Models\sOrder::query()->where('identifier', $spec['ref'])->first();
-    if ($order === null) {
-        $c = CUSTOMERS[$spec['customer']];
-        $lines = [];
-        $total = 0.0;
-        foreach ($spec['items'] as [$sku, $qty]) {
-            $p = $state['evo']['products'][$sku] ?? fail("unknown SKU $sku");
-            $price = (float) CATALOGUE[$sku]['price'];
-            $lines[] = ['id' => $p['id'], 'product_id' => $p['id'], 'sku' => $sku, 'title' => CATALOGUE[$sku]['title'],
-                'quantity' => $qty, 'price' => $price, 'priceAsFloat' => $price, 'sumAsFloat' => round($price * $qty, 2),
-                'requires_shipping' => $p['shipping'], 'tracks_inventory' => $p['inventory']];
-            $total += $price * $qty;
-        }
-        $ships = array_filter($lines, static fn($l) => $l['requires_shipping']) !== [];
-        if ($ships && $spec['delivery'] === 'none') {
-            fail('a physical item needs a delivery method (courier or pickup)');
-        }
-        // sCommerce's own shape for an order without shipped lines (sCheckout::processOrder).
-        $delivery = ['method' => '', 'required' => false, 'cost' => 0];
-        if ($ships) {
-            $method = \Seiger\sCommerce\Models\sDeliveryMethod::query()->where('name', $spec['delivery'])->firstOrFail();
-            $cost = (float) $method->cost;
-            $delivery = ['method' => $spec['delivery'], 'title' => DELIVERIES[$spec['delivery']]['title'], 'cost' => $cost,
-                'required' => true, 'country' => 'SK'] + ($spec['delivery'] === 'courier'
-                    ? ['city' => $c['city'], 'address' => $c['address'], 'zip' => $c['zip']]
-                    : ['pickup_point_id' => 'Demo Shop, Obchodna 1, Bratislava']);
-            $total += $cost;
-        }
-        $order = new \Seiger\sCommerce\Models\sOrder();
-        $order->identifier = $spec['ref'];
-        $order->user_id = $state['evo']['customers'][$spec['customer']];
-        $order->user_info = ['name' => "{$c['first_name']} {$c['last_name']}", 'first_name' => $c['first_name'],
-            'last_name' => $c['last_name'], 'email' => $c['email'], 'phone' => $c['phone'], 'country' => 'SK'];
-        $order->delivery_info = $delivery;
-        $order->payment_info = ['method' => 'stripe'];
-        $order->products = $lines;
-        $order->cost = round($total, 2);
-        $order->currency = 'EUR';
-        $order->status = 1;
-        // aFina reads an order as test only when its meta says so (OrderMapper).
-        $order->meta = ['integration' => ['environment' => 'test']];
-        $order->save();
+    $live = state()['connections']['stripe_live']['id'];
+    foreach ([['card', 'Card', 1], ['sepa_debit', 'SEPA Direct Debit', 2]] as [$method, $title, $position]) {
+        say('  ' . trim(artisan("afina:scommerce-payment-method $live $method --position=$position --title=" . escapeshellarg($title))));
     }
-    $delivery = $order->delivery_info['method'] ?: 'no delivery';
-    state(['orders' => [$spec['ref'] => ['id' => (int) $order->id, 'total' => money($order->cost), 'delivery' => $delivery,
-        'customer' => $spec['customer'], 'items' => $spec['items']]]]);
-    say(sprintf('sCommerce: order %s (#%d), %s EUR, %s, %s %s', $spec['ref'], $order->id, money($order->cost), $delivery,
-        $order->user_id ? 'customer' : 'guest', $order->user_info['email']));
-    foreach ($order->products as $line) {
-        say(sprintf('  %-11s x%d  %6s EUR  %s', $line['sku'], $line['quantity'], money($line['sumAsFloat']),
-            $line['requires_shipping'] ? 'shipped' : 'virtual, not shipped'));
-    }
+    say('  ' . trim(artisan('avoucher:giftcards:payment-method')));
 }
 
-function stepPay(string $ref): void
+function stepPromo(): void
+{
+    // The console kernel is not booted in a step: commands run through artisan.
+    if (!str_contains(artisan('avoucher:promo:stats'), PROMO_CODE)) {
+        say('aVoucher: ' . trim(artisan('avoucher:promo:create ' . escapeshellarg('Welcome 10 %') . ' --code=' . PROMO_CODE
+            . ' --percent=10 --max-uses-per-customer=5')));
+    }
+    say('aVoucher: promo code ' . PROMO_CODE . ' (10 % off goods); gift cards GIFT-25 and GIFT-50 issue codes on payment');
+}
+
+/** eMCP tokens: the admin (every tool) and the shop manager (aFina view and manage). Plain text only in the state file. */
+function stepTokens(): void
 {
     $state = state();
-    $order = $state['orders'][$ref];
-    if (!empty($order['payment_id'])) {
-        say("aFina: payment {$order['payment_id']} exists (Checkout Session {$order['checkout_session']})");
-        return;
+    $out = [];
+    foreach (['admin' => 1, 'manager' => $state['evo']['manager']['id']] as $who => $userId) {
+        $existing = $state['mcp'][$who] ?? null;
+        $valid = $existing !== null && db()->table('emcp_tokens')->where('id', $existing['id'])->whereNull('revoked_at')->exists();
+        if (!$valid) {
+            $user = \EvolutionCMS\Models\User::query()->findOrFail($userId);
+            $scopes = $who === 'admin' ? ['mcp:read', 'mcp:call', 'mcp:write'] : ['mcp:read', 'mcp:call'];
+            $issued = app(\EvolutionCMS\eMCP\Services\TokenService::class)->issue($user, "evo-shop-demo $who", $scopes, null);
+            $existing = ['id' => $issued['token']->id ?? $issued['id'] ?? null, 'token' => $issued['plaintext'], 'scopes' => $scopes, 'user' => $userId];
+        }
+        $out[$who] = $existing;
     }
-    $orderId = (string) $order['id'];
-    $stripe = connections()->get($state['connections']['stripe']['id']);
-    $initiated = app(\Elcreator\aFina\Finance\Payments\PaymentInitiator::class)->initiate(new \Elcreator\aFina\Finance\Payments\PaymentInitiation(
-        new \Elcreator\aFina\Finance\Data\ExecutionContext('test', $stripe->id(), $stripe->accountKey(), strtolower((string) \Illuminate\Support\Str::uuid())),
-        new \Elcreator\aFina\Events\Money(minor($order['total']), 'EUR'), 'scommerce', 'order', $orderId, "checkout:$orderId:1", 'final', 'card',
-        ['success_url' => getenv('EVO_PUBLIC_URL') . '/?paid=' . $orderId, 'cancel_url' => getenv('EVO_PUBLIC_URL') . '/?cancelled=' . $orderId]));
-    $session = $initiated->result?->remotePaymentId
-        ?? db()->table('afina_payments')->where('uuid', $initiated->paymentId)->value('remote_payment_id');
-    if (!$session) {
-        fail("payment {$initiated->paymentId} has no Checkout Session (status {$initiated->status})");
-    }
-    state(['orders' => [$ref => ['payment_id' => $initiated->paymentId, 'checkout_session' => $session]]]);
-    say("aFina: payment {$initiated->paymentId} opened Checkout Session $session on stripe-mock ({$initiated->status})");
+    state(['mcp' => $out]);
+    say('eMCP: tokens for admin (' . implode(' ', $out['admin']['scopes']) . ') and shop manager (' . implode(' ', $out['manager']['scopes'])
+        . '); endpoint ' . publicUrl() . '/mcp/content; bin/demo.sh credentials prints them');
 }
 
-/** The checkout.session.completed Stripe would post; built once and stored, so a replay sends the same bytes. */
-function stepWebhook(string $ref): void
+/** aMount (S3 backup of the product photos), aDataForSeo (offline demo project), aEvoAST (index of the templates). */
+function stepExtras(): void
 {
-    $order = state()['orders'][$ref];
-    if (!empty($order['payment_id']) && ($captured = capturedEvents($order['payment_id'])) !== []) {
-        say('aFina: PaymentCaptured ' . implode(', ', $captured) . ' exists (bin/demo.sh replay posts the webhook again)');
-        return;
+    $admin = 1;
+    $mounts = new \Elcreator\aMount\Services\Mounts(\Elcreator\aMount\Services\Actor::for($admin));
+    $mount = \Elcreator\aMount\Models\Mount::query()->where('name', 'S3 backup (S3Mock)')->first();
+    if ($mount === null) {
+        $mount = $mounts->create(['name' => 'S3 backup (S3Mock)', 'driver' => 's3', 'scope' => 'site', 'config' => [
+            'bucket' => 'evo-shop', 'region' => 'eu-central-1', 'endpoint' => 'http://s3:9090', 'use_path_style_endpoint' => true,
+            'path_style' => true, 'key' => 'demo', 'secret' => 'demo-s3mock-accepts-any-secret', 'root' => 'backup'], 'options' => []]);
     }
-    if (empty($order['webhook_body'])) {
-        $intent = cardPayment(minor($order['total']));
-        $event = ['id' => 'evt_demo_' . substr(hash('sha256', $order['payment_id']), 0, 24), 'object' => 'event',
-            'api_version' => '2026-11-18.endive', 'type' => 'checkout.session.completed', 'livemode' => false, 'created' => time(),
-            'data' => ['object' => ['id' => $order['checkout_session'], 'object' => 'checkout.session', 'mode' => 'payment',
-                'status' => 'complete', 'payment_status' => 'paid', 'payment_intent' => $intent, 'amount_total' => minor($order['total']),
-                'currency' => 'eur', 'client_reference_id' => $order['payment_id'],
-                'metadata' => ['afina_payment_id' => $order['payment_id']]]]];
-        state(['orders' => [$ref => ['payment_intent' => $intent, 'webhook_body' => json_encode($event, JSON_UNESCAPED_SLASHES)]]]);
-        $order = state()['orders'][$ref];
+    $rule = \Elcreator\aMount\Models\Rule::query()->where('mount_id', $mount->id)->first();
+    if ($rule === null) {
+        $rule = (new \Elcreator\aMount\Services\Rules(\Elcreator\aMount\Services\Actor::for($admin)))->create([
+            'mount' => $mount->uuid, 'local_path' => 'assets/sgallery', 'remote_path' => 'sgallery', 'mode' => 'copy',
+            'min_age' => 0, 'interval_minutes' => 0, 'name' => 'Product photos to S3']);
     }
-    $r = postWebhook($order['webhook_body']);
-    if ($r['status'] !== 200) {
-        fail("webhook: HTTP {$r['status']} {$r['body']}");
-    }
-    $captured = capturedEvents($order['payment_id']);
-    if ($captured === []) {
-        fail("no PaymentCaptured for payment {$order['payment_id']}; the webhook answered {$r['body']}");
-    }
-    say("Stripe: card 4242 PaymentIntent {$order['payment_intent']}; signed checkout.session.completed -> HTTP 200");
-    say('aFina: PaymentCaptured ' . implode(', ', $captured));
+    $run = (new \Elcreator\aMount\Services\Runs())->start($rule, $admin, 'manual');
+    say("aMount: mount \"{$mount->name}\" (S3Mock bucket evo-shop), rule assets/sgallery -> s3 copy, run {$run->id} started");
+
+    $out = artisan('adfs:demo --run --domain=' . escapeshellarg(parse_url(publicUrl(), PHP_URL_HOST) . ':' . parse_url(publicUrl(), PHP_URL_PORT)));
+    say('aDataForSeo: demo project (offline demo data, nothing leaves the stand) - ' . preg_replace('/\s+/', ' ', mb_strimwidth(trim($out), 0, 300)));
+
+    // No Ollama on the stand: symbol maps and a keyword index, no embeddings.
+    $out = artisan('ast:parse --path=/var/www/html/core/vendor/evo-shop-demo/stand --layer=local --name=evo-shop-demo/stand --no-embeddings');
+    say('aEvoAST: index of the stand package (keyword only) - ' . preg_replace('/\s+/', ' ', mb_strimwidth(trim($out), 0, 200)));
 }
 
-/** A Stripe retry of the same event (same bytes, new signature) and the payment_intent.succeeded Stripe also sends. */
-function stepReplay(string $ref): void
-{
-    $order = state()['orders'][$ref] ?? fail("unknown order $ref");
-    if (empty($order['webhook_body'])) {
-        fail("order $ref has no webhook to replay yet");
-    }
-    $r = postWebhook($order['webhook_body']);
-    say("Stripe retry: the same checkout.session.completed (same event id and body) -> HTTP {$r['status']}");
-    $intent = ['id' => 'evt_demo_' . substr(hash('sha256', 'pi' . $order['payment_id']), 0, 24), 'object' => 'event',
-        'api_version' => '2026-11-18.endive', 'type' => 'payment_intent.succeeded', 'livemode' => false, 'created' => time(),
-        'data' => ['object' => ['id' => $order['payment_intent'], 'object' => 'payment_intent', 'status' => 'succeeded',
-            'amount' => minor($order['total']), 'amount_received' => minor($order['total']), 'currency' => 'eur',
-            'metadata' => ['afina_payment_id' => $order['payment_id']]]]];
-    $r = postWebhook(json_encode($intent, JSON_UNESCAPED_SLASHES));
-    say("Stripe: payment_intent.succeeded for {$order['payment_intent']} (another event id, same PaymentIntent) -> HTTP {$r['status']}");
-}
-
-/** @return list<string> PaymentCaptured event ids of a payment */
-function capturedEvents(string $paymentId): array
-{
-    return db()->table('afina_events')->where('event_type', 'PaymentCaptured')->where('source_entity_id', $paymentId)
-        ->orderBy('stream_seq')->pluck('event_id')->all();
-}
-
-/** Everything the integration did for one order, as JSON for the orchestrator. */
+/** Everything about one order, as JSON for the orchestrator. ORDER is the number (HOME-1001), an id or an identifier. */
 function stepInspect(string $ref): void
 {
-    $state = state();
-    $order = $state['orders'][$ref] ?? null;
+    $order = findOrder($ref);
     if ($order === null) {
         echo json_encode(null) . PHP_EOL;
         return;
     }
     $db = db();
-    $out = ['ref' => $ref, 'order' => $order];
-    unset($out['order']['webhook_body']);
-    if (!empty($order['payment_id'])) {
-        $payment = $db->table('afina_payments')->where('uuid', $order['payment_id'])->first();
-        $out['payment'] = $payment ? ['status' => $payment->status, 'captured' => money($payment->captured_minor / 100), 'currency' => $payment->currency] : null;
-        $eventIds = array_filter([json_decode($order['webhook_body'] ?? 'null', true)['id'] ?? null,
-            'evt_demo_' . substr(hash('sha256', 'pi' . $order['payment_id']), 0, 24)]);
-        $out['receipts'] = $db->table('afina_finance_webhook_receipts')->whereIn('provider_event_id', $eventIds)
-            ->get(['event_type', 'status'])->map(static fn($r) => "{$r->event_type} {$r->status}")->all();
-        $out['facts'] = $payment ? $db->table('afina_transactions')->where('payment_id', $payment->id)
-            ->get(['type', 'provider_fact_id'])->map(static fn($r) => "{$r->type} {$r->provider_fact_id}")->all() : [];
-        $out['captured_events'] = capturedEvents($order['payment_id']);
-        $out['deliveries'] = $db->table('afina_deliveries')->whereIn('event_id', $out['captured_events'] ?: [''])
-            ->where('consumer_id', 'like', 'adolibarr/%')->get(['consumer_id', 'status', 'attempts', 'next_at', 'last_error'])
-            ->map(static fn($r) => (array) $r)->all();
-    }
-    $out['dolibarr_order_id'] = isset($order['id']) && $order['id'] < 9000 ? $db->table('afina_external_refs')->where('provider', 'dolibarr')
-        ->where('entity_type', 'sales_order')->where('local_id', (string) $order['id'])->where('environment', 'test')->value('external_id') : null;
+    $summary = (new \Seiger\sCommerce\Payment\PaymentFlow())->summary($order);
+    $out = [
+        'id' => (int) $order->id,
+        'number' => \Seiger\sCommerce\Services\OrderReferenceFormatter::referenceWithPrefix($order->reference) ?? (string) $order->id,
+        'identifier' => (string) $order->identifier,
+        'environment' => (string) ($order->meta['integration']['environment'] ?? 'live'),
+        'email' => (string) ($order->user_info['email'] ?? ''),
+        'user_id' => (int) $order->user_id,
+        'total' => money($order->cost),
+        'delivery' => (string) ($order->delivery_info['method'] ?? '') ?: 'none',
+        'payment_method' => (string) ($order->payment_info['method'] ?? ''),
+        'payment_message' => (string) ($order->payment_info['message'] ?? ''),
+        'payment_code' => (string) ($order->payment_info['error_code'] ?? ''),
+        'promo' => $order->meta['avoucher']['promo']['total'] ?? null,
+        'lines' => array_map(static fn($l) => ['sku' => $l['sku'] ?? '', 'quantity' => (int) ($l['quantity'] ?? 1), 'sum' => money($l['sumAsFloat'] ?? 0)],
+            (array) $order->products),
+        'captured' => money($summary->capturedMinor / 100),
+        'outstanding' => money($summary->outstandingMinor() / 100),
+        'ledger' => $db->table('s_order_payments')->where('order_id', $order->id)->orderBy('id')->get()
+            ->map(static fn($p) => "{$p->provider} {$p->status} " . money($p->amount))->all(),
+    ];
+    $payments = $db->table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $order->id)->orderBy('id')->get();
+    $out['afina'] = $payments->map(static fn($p) => ['uuid' => $p->uuid, 'status' => $p->status, 'method' => $p->method_code ?? '',
+        'remote' => $p->remote_payment_id, 'amount' => money(($p->amount_minor ?? 0) / 100), 'environment' => $p->environment])->all();
+    $captured = $db->table('afina_events')->where('event_type', 'PaymentCaptured')
+        ->whereIn('source_entity_id', $payments->pluck('uuid')->all() ?: [''])->pluck('event_id')->all();
+    $out['captured_events'] = $captured;
+    $out['deliveries'] = $db->table('afina_deliveries')->whereIn('event_id', $captured ?: [''])
+        ->get(['consumer_id', 'status', 'attempts', 'next_at', 'last_error'])->map(static fn($r) => (array) $r)->all();
+    $out['dolibarr_order_id'] = $db->table('afina_external_refs')->where('provider', 'dolibarr')->where('entity_type', 'sales_order')
+        ->where('local_id', (string) $order->id)->where('environment', $out['environment'])->value('external_id');
+    $out['giftcards'] = $db->getSchemaBuilder()->hasTable('avoucher_gift_cards')
+        ? $db->table('avoucher_gift_cards')->where('order_source', 'scommerce')->where('order_local_id', (string) $order->id)->count() : 0;
     echo json_encode($out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . PHP_EOL;
+}
+
+function findOrder(string $ref): ?\Seiger\sCommerce\Models\sOrder
+{
+    $q = \Seiger\sCommerce\Models\sOrder::query()->whereNull('deleted_at');
+    if (preg_match('~^[A-Z]+-(\d+)$~i', $ref, $m)) {
+        return (clone $q)->where('reference', $m[1])->first();
+    }
+    return ctype_digit($ref) ? (clone $q)->find((int) $ref) : (clone $q)->where('identifier', $ref)->first();
 }
 
 function stepMap(string $sku, string $ref): void
@@ -655,7 +1049,7 @@ function stepMap(string $sku, string $ref): void
 
 function stepUnmap(string $sku): void
 {
-    // No repository API removes a mapping; this demo reset deletes the row so scenario 4 can run again.
+    // No repository API removes a mapping; this demo reset deletes the row so the scenario can run again.
     $n = db()->table('afina_mappings')->where('domain', 'product_sku')->where('source_key', $sku)
         ->where('connection_id', state()['connections']['dolibarr']['id'])->delete();
     say($n ? "aFina: mapping product_sku $sku deleted" : "aFina: no product_sku mapping for $sku");
@@ -676,10 +1070,35 @@ function stepClasses(): void
     }
 }
 
-function stepOrderNone(string $ref): void
+/** No shop: aFina pays an order id of a shop that is not installed (PaymentInitiator, like the main-branch seed). */
+function stepNoscPay(): void
 {
-    state(['orders' => [$ref => ['id' => 9001, 'total' => '12.00', 'delivery' => 'none', 'customer' => 'jana', 'items' => []]]]);
-    say("no shop: paying 12.00 EUR for order 9001 (commerce source scommerce, which is not installed)");
+    $state = state();
+    if (!empty($state['nosc']['payment_id'])) {
+        say("aFina: payment {$state['nosc']['payment_id']} exists");
+        return;
+    }
+    $stripe = connections()->get($state['connections']['stripe']['id']);
+    $initiated = app(\Elcreator\aFina\Finance\Payments\PaymentInitiator::class)->initiate(new \Elcreator\aFina\Finance\Payments\PaymentInitiation(
+        new \Elcreator\aFina\Finance\Data\ExecutionContext('test', $stripe->id(), $stripe->accountKey(), strtolower((string) \Illuminate\Support\Str::uuid())),
+        new \Elcreator\aFina\Events\Money(1290, 'EUR'), 'scommerce', 'order', '9001', 'checkout:9001:1', 'final', 'card',
+        ['success_url' => publicUrl() . '/?paid=9001', 'cancel_url' => publicUrl() . '/?cancelled=9001']));
+    $session = $initiated->result?->remotePaymentId
+        ?? db()->table('afina_payments')->where('uuid', $initiated->paymentId)->value('remote_payment_id');
+    $session || fail("payment {$initiated->paymentId} has no Checkout Session (status {$initiated->status})");
+    state(['nosc' => ['payment_id' => $initiated->paymentId, 'session' => $session]]);
+    say("no shop: paying 12.90 EUR for order 9001 (commerce source scommerce, not installed): payment {$initiated->paymentId}, session $session");
+}
+
+function stepNoscInspect(): void
+{
+    $id = state()['nosc']['payment_id'] ?? '';
+    $db = db();
+    $payment = $db->table('afina_payments')->where('uuid', $id)->first();
+    $captured = $db->table('afina_events')->where('event_type', 'PaymentCaptured')->where('source_entity_id', $id)->pluck('event_id')->all();
+    echo json_encode(['status' => $payment->status ?? null, 'captured_events' => $captured,
+        'deliveries' => $db->table('afina_deliveries')->whereIn('event_id', $captured ?: [''])->where('consumer_id', 'like', 'adolibarr/%')
+            ->get(['consumer_id', 'status', 'attempts', 'last_error'])->map(static fn($r) => (array) $r)->all()]) . PHP_EOL;
 }
 
 // --------------------------------------------------------------------------- orchestration
@@ -689,21 +1108,24 @@ function inspect(string $ref): ?array
     return stepJson('inspect', $ref);
 }
 
-/** Runs deliveries until aDolibarr's delivery for the order settles: succeeded, dead, or retrying with an error. */
+/** Runs deliveries until the order's payment captures have settled in the ledger and in Dolibarr. */
 function settle(string $ref, int $seconds = 120): ?array
 {
     return waitFor(static function () use ($ref) {
         deliverNow();
         $i = inspect($ref);
-        $d = $i['deliveries'] ?? [];
-        if ($d === []) {
+        if ($i === null || $i['deliveries'] === []) {
             return null;
         }
-        foreach ($d as $row) {
-            if ($row['status'] === 'succeeded' && $i['dolibarr_order_id'] === null) {
+        foreach ($i['deliveries'] as $row) {
+            if (str_starts_with($row['consumer_id'], 'adolibarr/') && $row['status'] === 'succeeded' && $i['dolibarr_order_id'] === null) {
                 return null; // the reference is written in the same run; read again
             }
             if (in_array($row['status'], ['queued', 'running'], true) || ($row['status'] === 'retry' && (int) $row['attempts'] === 0)) {
+                return null;
+            }
+            // aDolibarr ran before the sCommerce ledger consumer recorded the capture: it retries in seconds.
+            if ($row['status'] === 'retry' && str_contains((string) $row['last_error'], 'AWAITING_PAYMENT_RECORD')) {
                 return null;
             }
         }
@@ -713,83 +1135,226 @@ function settle(string $ref, int $seconds = 120): ?array
 
 function report(array $i): bool
 {
-    $o = $i['order'];
-    $items = implode(', ', array_map(static fn($l) => "{$l[0]} x{$l[1]}", $o['items']));
-    say("== Order {$i['ref']} (#{$o['id']}): {$o['total']} EUR, {$o['delivery']}, " . CUSTOMERS[$o['customer']]['email']
-        . ($items !== '' ? ", $items" : ''));
-    if (empty($i['payment'])) {
-        say('  not paid yet');
-        return false;
+    $lines = implode(', ', array_map(static fn($l) => "{$l['sku']} x{$l['quantity']}", $i['lines']));
+    say("== Order {$i['number']} (#{$i['id']}, {$i['environment']}): {$i['total']} EUR, {$i['delivery']}, {$i['email']}, $lines");
+    if ($i['promo'] !== null) {
+        say('  promo      ' . PROMO_CODE . ' applied (meta.avoucher.promo)');
     }
-    say("  payment    {$i['payment']['status']}, {$i['payment']['captured']} {$i['payment']['currency']} captured");
-    say('  webhooks   ' . (implode('; ', $i['receipts']) ?: 'none'));
-    say('  facts      ' . count($i['facts']) . ' (' . implode('; ', $i['facts']) . ')');
-    say('  events     ' . count($i['captured_events']) . ' PaymentCaptured');
+    if ($i['payment_message'] !== '' && (float) $i['captured'] < (float) $i['total']) {
+        say("  checkout   payment method {$i['payment_method']}: {$i['payment_message']}" . ($i['payment_code'] !== '' ? " ({$i['payment_code']})" : ''));
+    }
+    foreach ($i['afina'] as $p) {
+        say("  aFina      payment {$p['uuid']} {$p['method']} {$p['status']} {$p['amount']} EUR" . '');
+    }
+    say('  ledger     ' . ($i['ledger'] ? implode('; ', $i['ledger']) : 'no payments') . "; captured {$i['captured']}, outstanding {$i['outstanding']} EUR");
+    if ($i['giftcards'] > 0) {
+        say("  aVoucher   {$i['giftcards']} gift card(s) issued");
+    }
     foreach ($i['deliveries'] as $d) {
         $error = $d['last_error'] ? ' - ' . preg_replace('/\s+/', ' ', substr((string) $d['last_error'], 0, 220)) : '';
         $next = $d['status'] === 'retry' && $d['next_at'] ? " (next attempt {$d['next_at']} UTC)" : '';
-        say("  delivery   {$d['status']} after {$d['attempts']} attempt(s)$next$error");
+        say(sprintf('  delivery   %-32s %s after %d attempt(s)%s%s', $d['consumer_id'], $d['status'], $d['attempts'], $next, $error));
     }
-    $evo = rtrim((string) getenv('EVO_PUBLIC_URL'), '/');
     if ($i['dolibarr_order_id'] === null) {
-        say('  Dolibarr   no sales order yet');
+        say('  Dolibarr   no sales order');
         return false;
     }
     $doli = dolibarr('GET', 'orders/' . $i['dolibarr_order_id'])['json'] ?? [];
-    $same = dolibarrList('orders', "(t.ref_ext:=:'" . ($doli['ref_ext'] ?? '-') . "')", 10);
     $status = [0 => 'draft', 1 => 'validated', 2 => 'shipment in process', 3 => 'delivered', -1 => 'canceled'][(int) ($doli['statut'] ?? 0)] ?? '?';
     say("  Dolibarr   sales order {$doli['ref']} (#{$i['dolibarr_order_id']}), $status, total " . money($doli['total_ttc'] ?? 0)
-        . " EUR incl. VAT, ref_ext {$doli['ref_ext']}; orders with this ref_ext: " . count($same));
+        . " EUR incl. VAT, ref_client {$doli['ref_client']}, ref_ext {$doli['ref_ext']}");
     foreach ((array) ($doli['lines'] ?? []) as $line) {
-        say(sprintf('    %-12s %-28s x%s  %8s EUR  %s', $line['product_ref'] ?? '-', mb_strimwidth((string) ($line['product_label'] ?? $line['desc'] ?? ''), 0, 28),
-            rtrim(rtrim((string) $line['qty'], '0'), '.'), money($line['total_ttc'] ?? 0), ((int) ($line['product_type'] ?? 0)) === 1 ? 'service' : 'product'));
+        say(sprintf('    %-17s %-34s x%s  %8s EUR  VAT %s %%', $line['product_ref'] ?? '-', mb_strimwidth((string) ($line['product_label'] ?? $line['desc'] ?? ''), 0, 34),
+            rtrim(rtrim((string) $line['qty'], '0'), '.'), money($line['total_ttc'] ?? 0), rtrim(rtrim((string) ($line['tva_tx'] ?? ''), '0'), '.')));
     }
-    // Manager URLs carry a per-session _token, so the order is reached by clicks, not a link.
-    say("  EVO order  $evo/manager/ > Commerce > Orders > Test orders > #{$o['id']}");
     say('  Dolibarr   ' . rtrim((string) getenv('DOLIBARR_PUBLIC_URL'), '/') . "/commande/card.php?id={$i['dolibarr_order_id']}");
     return true;
 }
 
-function payOrder(string $ref, array $spec, bool $wait): bool
+/** Jana's browser, signed in (one per run, so her session keeps the gift card holds and the last order). */
+function jana(): Shopper
 {
-    step('order', json_encode(['ref' => $ref] + $spec));
-    step('pay', $ref);
-    step('webhook', $ref);
-    if (!$wait) {
-        say("Not waiting for the export; check it with: bin/demo.sh status $ref");
-        return true;
+    static $jana = null;
+    if ($jana === null) {
+        $jana = new Shopper('jana');
+        $jana->login(CUSTOMERS['jana']['email'], secretFile('JANA_PASSWORD_FILE'));
     }
-    $i = settle($ref) ?? inspect($ref);
-    return report($i);
+    return $jana;
 }
 
-function nextRef(): string
+/** Gift card codes in Mailpit for an address, newest first. */
+function mailedCodes(string $email): array
 {
-    $n = (int) (state()['next_order'] ?? 2001);
+    $mailpit = rtrim((string) (getenv('MAILPIT_URL') ?: 'http://mailpit:8025'), '/');
+    $list = http('GET', $mailpit . '/api/v1/search?' . http_build_query(['query' => "to:$email", 'limit' => 50]))['json']['messages'] ?? [];
+    $codes = [];
+    foreach ($list as $message) {
+        $body = http('GET', $mailpit . '/api/v1/message/' . $message['ID'])['json'] ?? [];
+        preg_match_all('~\bTEST-[A-Z0-9]{4}(?:-[A-Z0-9]{4})+\b~', ($body['Text'] ?? '') . ' ' . strip_tags($body['HTML'] ?? ''), $m);
+        foreach ($m[0] as $code) {
+            $codes[$code] = $message['Subject'] ?? '';
+        }
+    }
+    return $codes;
+}
+
+/**
+ * Places an order through the storefront like a browser: the checkout opens the payment and sends
+ * the customer to Stripe Checkout (the mock), where the seed presses Pay. What a gift card leaves
+ * due is paid from the order's pay page (sCommerce pay-order). Returns the order number.
+ */
+function storefrontOrder(array $spec, bool $wait = true, ?string $key = null): ?string
+{
+    $guest = $spec['customer'] !== 'jana';
+    $shopper = $guest ? new Shopper($spec['customer']) : jana();
+    $c = CUSTOMERS[$spec['customer']];
+    $shopper->json('/scommerce/remove-from-cart', ['productId' => 'all']);
+    foreach ($spec['items'] as [$sku, $qty]) {
+        [$product, $option] = productOf($sku);
+        $id = state()['evo']['products'][$product]['id'];
+        $r = $shopper->json('/scommerce/add-to-cart', ['productId' => $id, 'optionId' => $option, 'quantity' => $qty, 'trigger' => 'buy']);
+        ($r['json']['success'] ?? false) || fail("add-to-cart $sku: HTTP {$r['status']} " . substr($r['body'], 0, 300));
+    }
+    $checkout = $shopper->get('/checkout/');
+    $checkout['status'] === 200 || fail("checkout page HTTP {$checkout['status']}");
+    if (!empty($spec['promo'])) {
+        $r = $shopper->form('/avoucher/promo', ['promo_code' => $spec['promo']]);
+        say("  storefront: promo {$spec['promo']} -> HTTP {$r['status']} " . ($r['json']['message'] ?? ''));
+    }
+    if (!empty($spec['giftcard'])) {
+        $code = $spec['giftcard'];
+        if (str_starts_with($code, 'from:')) {
+            $codes = array_keys(mailedCodes($c['email']));
+            $code = $codes[0] ?? fail('no gift card code in Mailpit for ' . $c['email']);
+        }
+        $r = $shopper->form('/avoucher/giftcard', ['giftcard_code' => $code]);
+        say('  storefront: gift card ' . preg_replace('~-[A-Z0-9]{4}-[A-Z0-9]{4}-~', '-****-****-', $code) . " -> HTTP {$r['status']} " . ($r['json']['message'] ?? ''));
+        $r['status'] === 200 || fail('the gift card was not accepted: ' . substr($r['body'], 0, 300));
+    }
+    $methods = paymentKeys($checkout['body']);
+    $method = $methods[$spec['method']] ?? fail("payment method {$spec['method']} is not offered at checkout; offered: " . implode(', ', array_keys($methods)));
+    $data = ['user' => ['first_name' => $c['first_name'], 'last_name' => $c['last_name'], 'email' => $c['email'], 'phone' => $c['phone'],
+        'address' => ['street' => $c['street'], 'city' => $c['city'], 'zip' => $c['zip'], 'country' => 'SK']],
+        'payment' => ['method' => $method]];
+    $shipped = array_filter($spec['items'], static fn($l) => empty(CATALOGUE[productOf($l[0])[0]]['virtual'])) !== [];
+    if ($shipped) {
+        $data['delivery'] = ['method' => $spec['delivery']];
+    }
+    $r = $shopper->json('/scommerce/set-order-data', $data);
+    ($r['json']['success'] ?? false) || fail('set-order-data: HTTP ' . $r['status'] . ' ' . substr($r['body'], 0, 400));
+    $r = $shopper->json('/scommerce/process-order', []);
+    $placed = $r['json'] ?? [];
+    isset($placed['order']) || fail('process-order: HTTP ' . $r['status'] . ' ' . substr($r['body'], 0, 400));
+    $i = inspect((string) ($placed['order']['identifier'] ?? '')) ?? fail('the placed order is not in the database');
+    say("  storefront: order {$i['number']} placed ({$i['environment']}, {$i['total']} EUR): checkout answered "
+        . ($placed['success'] ? 'success' : 'payment refused') . ' - ' . ($placed['message'] ?? '') . (isset($placed['error_code']) ? " ({$placed['error_code']})" : '')
+        . (isset($placed['redirectTo']) ? "; redirect {$placed['redirectTo']}" : ''));
+    if ($key !== null) {
+        state(['orders' => [$key => ['number' => $i['number'], 'identifier' => $i['identifier'], 'id' => $i['id'], 'customer' => $spec['customer']]]]);
+    }
+    state(['refs' => [$i['number'] => ['identifier' => $i['identifier'], 'id' => $i['id'], 'customer' => $spec['customer']]]]);
+
+    if (($spec['expect'] ?? 'paid') === 'unpaid') {
+        return $i['number'];
+    }
+    if ((float) $i['outstanding'] > 0) {
+        $redirect = (string) ($placed['redirectTo'] ?? '');
+        if (!$placed['success'] || !str_contains($redirect, '/pay/cs_')) {
+            // A gift card covered part of it (redirect to the pay page): pay the rest there.
+            $rest = $spec['rest'] ?? $spec['method'];
+            $restKey = $methods[$rest] ?? fail("payment method $rest is not offered");
+            $r = $shopper->json('/scommerce/pay-order/' . rawurlencode($restKey), ['order' => $i['identifier']]);
+            $redirect = (string) ($r['json']['redirectTo'] ?? '');
+            say("  storefront: pay page, $rest for the rest -> HTTP {$r['status']}" . ($redirect !== '' ? "; redirect $redirect" : ' ' . substr($r['body'], 0, 300)));
+        }
+        preg_match('~/pay/(cs_[A-Za-z0-9_]+)~', $redirect, $m) || fail("order {$i['number']}: no Stripe Checkout redirect");
+        $back = mockPay($m[1], ($spec['rest'] ?? $spec['method']) === 'sepa_debit' || $spec['method'] === 'sepa_debit');
+    }
+    if (!$wait) {
+        return $i['number'];
+    }
+    // The ledger row, the gift card and the Dolibarr export are aFina deliveries.
+    $i = waitFor(static function () use ($i) {
+        deliverNow();
+        $now = inspect($i['identifier']);
+        return $now !== null && (float) $now['outstanding'] <= 0 ? $now : null;
+    }, 90) ?? fail("order {$i['number']} is not paid in the ledger: " . json_encode(inspect($i['identifier'])));
+    settle($i['identifier']);
+    $virtual = array_filter($spec['items'], static fn($l) => !empty(CATALOGUE[productOf($l[0])[0]]['virtual'])) !== [];
+    if ($virtual && !empty($back)) {
+        // The browser lands on the thank-you page, which shows the codes of the order this session placed.
+        // The cards are issued once the order is fully paid; until then the page says they are being issued.
+        $path = parse_url($back, PHP_URL_PATH) . '?' . parse_url($back, PHP_URL_QUERY);
+        $codes = waitFor(static function () use ($shopper, $path) {
+            deliverNow();
+            preg_match_all('~\bTEST-[A-Z0-9]{4}(?:-[A-Z0-9]{4})+\b~', $shopper->get($path)['body'], $m);
+            return array_values(array_unique($m[0])) ?: null;
+        }, 60) ?? [];
+        say('  storefront: thank-you page shows ' . count($codes) . ' gift card code(s)'
+            . ($codes ? ': ' . implode(', ', array_map(static fn($c) => preg_replace('~-[A-Z0-9]{4}-[A-Z0-9]{4}-~', '-****-****-', $c), $codes)) : ''));
+        $codes !== [] || fail('the thank-you page shows no gift card code: '
+            . preg_replace('~\s+~', ' ', mb_strimwidth(strip_tags((string) preg_replace('~^.*<main[^>]*>|</main>.*$~s', '', $shopper->get($path)['body'])), 0, 400)));
+    }
+    return $i['number'];
+}
+
+/** @return array<string, string> method code (card, sepa_debit, giftcard, ...) => sCommerce key, from the checkout form */
+function paymentKeys(string $html): array
+{
+    preg_match_all('~name="payment\[method\]" value="([^"]+)"~', $html, $m);
+    $keys = [];
+    foreach ($m[1] as $key) {
+        $code = match (true) {
+            str_contains($key, 'sepa') => 'sepa_debit',
+            str_contains($key, 'giftcard') => 'giftcard',
+            str_contains($key, 'card') => 'card',
+            default => $key,
+        };
+        $keys[$code] = html_entity_decode($key);
+    }
+    return $keys;
+}
+
+function nextKey(): string
+{
+    $n = (int) (state()['next_order'] ?? 1);
     state(['next_order' => $n + 1]);
-    return "DEMO-$n";
+    return "extra-$n";
 }
 
 /** @return array{0: array, 1: bool} the order spec and whether to wait */
 function parseOrderOptions(array $args): array
 {
-    $spec = ['customer' => 'jana', 'delivery' => 'courier', 'items' => [['DEMO-MUG', 1]]];
+    $spec = ['customer' => 'jana', 'delivery' => 'courier', 'method' => 'card', 'items' => [['HOME-MUG', 1]]];
     $wait = true;
     for ($k = 0; $k < count($args); $k++) {
         switch ($args[$k]) {
             case '--items':
                 $spec['items'] = array_map(static function ($pair) {
                     [$sku, $qty] = array_pad(explode(':', trim($pair)), 2, '1');
-                    isset(CATALOGUE[strtoupper($sku)]) || fail("unknown SKU $sku; the catalogue has " . implode(', ', array_keys(CATALOGUE)));
+                    productOf($sku);
                     return [strtoupper($sku), max(1, (int) $qty)];
                 }, explode(',', (string) ($args[++$k] ?? '')));
                 break;
             case '--delivery':
                 $spec['delivery'] = (string) ($args[++$k] ?? '');
-                in_array($spec['delivery'], ['courier', 'pickup', 'none'], true) || fail('--delivery is courier, pickup or none');
+                in_array($spec['delivery'], ['courier', 'pickup'], true) || fail('--delivery is courier or pickup');
+                break;
+            case '--method':
+                $spec['method'] = (string) ($args[++$k] ?? '');
+                in_array($spec['method'], ['card', 'sepa_debit', 'giftcard'], true) || fail('--method is card, sepa_debit or giftcard');
+                break;
+            case '--giftcard':
+                $spec['giftcard'] = strtoupper((string) ($args[++$k] ?? ''));
+                $spec['method'] = 'giftcard';
+                $spec['rest'] = 'card';
+                break;
+            case '--promo':
+                $spec['promo'] = strtoupper((string) ($args[++$k] ?? ''));
                 break;
             case '--guest':
                 $spec['customer'] = 'peter';
+                $spec['expect'] = 'unpaid';
                 break;
             case '--no-wait':
                 $wait = false;
@@ -798,28 +1363,73 @@ function parseOrderOptions(array $args): array
                 fail("unknown option {$args[$k]}");
         }
     }
-    $ships = array_filter($spec['items'], static fn($l) => empty(CATALOGUE[$l[0]]['virtual'])) !== [];
-    if (!$ships) {
-        $spec['delivery'] = 'none';
-    }
     return [$spec, $wait];
+}
+
+/** Calls an MCP tool list with a token; returns the tool names. */
+function mcpTools(string $token): array
+{
+    $url = 'http://' . (getenv('EVO_WEB_HOST') ?: 'evo') . '/mcp/content';
+    $headers = ['Content-Type: application/json', 'Accept: application/json, text/event-stream', "Authorization: Bearer $token"];
+    $init = http('POST', $url, $headers, json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => [
+        'protocolVersion' => '2025-06-18', 'capabilities' => new stdClass(), 'clientInfo' => ['name' => 'evo-shop-demo-seed', 'version' => '1']]]));
+    if ($init['status'] !== 200) {
+        return ['error' => "initialize HTTP {$init['status']} " . substr($init['body'], 0, 200)];
+    }
+    $session = $init['headers']['mcp-session-id'] ?? null;
+    if ($session) {
+        $headers[] = "Mcp-Session-Id: $session";
+    }
+    // tools/list is paginated (Laravel MCP: 15 per page); follow nextCursor.
+    $names = [];
+    $cursor = null;
+    for ($page = 2; $page < 50; $page++) {
+        $params = $cursor === null ? new stdClass() : ['cursor' => $cursor];
+        $list = http('POST', $url, $headers, json_encode(['jsonrpc' => '2.0', 'id' => $page, 'method' => 'tools/list', 'params' => $params]));
+        $json = $list['json'] ?? (preg_match('~data: (\{.*\})~', $list['body'], $m) ? json_decode($m[1], true) : null);
+        if (!isset($json['result']['tools'])) {
+            return ['error' => "tools/list HTTP {$list['status']} " . substr($list['body'], 0, 200)];
+        }
+        array_push($names, ...array_map(static fn($t) => $t['name'], $json['result']['tools']));
+        $cursor = $json['result']['nextCursor'] ?? null;
+        if ($cursor === null || $cursor === '') {
+            break;
+        }
+    }
+    return $names;
+}
+
+function inspectorCatalogue(): void
+{
+    $mcp = state()['mcp'];
+    $file = '/inspector-home/mcp.json';
+    $url = publicUrl() . '/mcp/content';
+    $servers = ['evo-shop-manager' => ['type' => 'streamable-http', 'url' => $url, 'headers' => ['Authorization' => 'Bearer ' . $mcp['manager']['token']]],
+        'evo-shop-admin' => ['type' => 'streamable-http', 'url' => $url, 'headers' => ['Authorization' => 'Bearer ' . $mcp['admin']['token']]]];
+    if (is_dir(dirname($file))) {
+        file_put_contents($file, json_encode(['mcpServers' => $servers], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL);
+        chmod($file, 0644);
+        say('MCP Inspector: servers evo-shop-manager and evo-shop-admin in its catalogue (' . $url . ')');
+    }
 }
 
 if ($action === 'step') {
     bootEvo();
     $args = array_slice($argv, 3);
     match ($argv[2] ?? '') {
+        'site' => stepSite(),
         'shop' => stepShop(),
         'connections' => stepConnections(),
-        'order' => stepOrder($args[0]),
-        'pay' => stepPay($args[0]),
-        'webhook' => stepWebhook($args[0]),
-        'replay' => stepReplay($args[0]),
+        'payment-methods' => paymentMethods(),
+        'promo' => stepPromo(),
+        'tokens' => stepTokens(),
+        'extras' => stepExtras(),
         'inspect' => stepInspect($args[0]),
         'map' => stepMap($args[0], $args[1]),
         'unmap' => stepUnmap($args[0]),
         'classes' => stepClasses(),
-        'order-none' => stepOrderNone($args[0]),
+        'nosc-pay' => stepNoscPay(),
+        'nosc-inspect' => stepNoscInspect(),
         default => fail('unknown step ' . ($argv[2] ?? '')),
     };
     exit(0);
@@ -832,45 +1442,87 @@ if (!is_file(STATE_FILE) && in_array($action, ['seed', 'seed-nosc'], true)) {
 switch ($action) {
     case 'seed':
         dolibarrSetup();
+        step('site');
         step('shop');
+        artisan('cache:clear-full'); // pages, aliases and settings for the web container
         step('connections');
+        say('sCommerce payment methods:');
+        step('payment-methods');
+        step('promo');
+        step('tokens');
+        inspectorCatalogue();
+        step('extras');
         $ok = true;
-        foreach (SEED_ORDERS as $ref => $spec) {
+        foreach (SEED_ORDERS as $key => $spec) {
             say();
-            $ok = payOrder($ref, $spec, true) && $ok;
+            if (!empty(state()['orders'][$key]['number'])) {
+                $number = state()['orders'][$key]['number'];
+                say("Order $key exists: $number");
+            } else {
+                say("-- Demo order: $key");
+                $number = storefrontOrder($spec, true, $key);
+            }
+            $i = inspect($number);
+            $exported = report($i);
+            $ok = (($spec['expect'] ?? 'paid') === 'unpaid' ? (float) $i['captured'] === 0.0 : $exported) && $ok;
         }
-        $ok || fail('a demo order did not reach Dolibarr; see above');
+        $ok || fail('a demo order did not end as expected; see above');
         say();
-        say('Seed complete. bin/demo.sh credentials prints the sign-ins; docs/scenarios/ has the walkthroughs.');
+        say('Seed complete. bin/demo.sh credentials prints the sign-ins and tokens; docs/scenarios/ has the walkthroughs.');
         exit(0);
 
     case 'verify':
         $ok = true;
-        foreach (array_keys(state()['orders'] ?? []) as $ref) {
-            $i = inspect((string) $ref);
-            $exported = $i !== null && report($i);
-            $ok = ($exported || !isset(SEED_ORDERS[$ref])) && $ok;
+        foreach (state()['orders'] ?? [] as $key => $o) {
+            $i = inspect($o['number']) ?? fail("order $key ({$o['number']}) is gone");
+            $exported = report($i);
+            $expect = SEED_ORDERS[$key]['expect'] ?? 'paid';
+            $ok = ($expect === 'unpaid' ? (float) $i['captured'] === 0.0 : $exported) && $ok;
             say();
         }
-        $ok || fail('a demo order is not in Dolibarr');
+        $codes = mailedCodes(CUSTOMERS['jana']['email']);
+        say('Mailpit: ' . count($codes) . ' gift card code(s) mailed to ' . CUSTOMERS['jana']['email']
+            . ($codes ? ' (' . implode(', ', array_unique($codes)) . ')' : ''));
+        $ok = $codes !== [] && $ok;
+        foreach (['manager', 'admin'] as $who) {
+            $tools = mcpTools(state()['mcp'][$who]['token']);
+            $afina = array_values(array_filter($tools, static fn($t) => is_string($t) && str_starts_with($t, 'afina')));
+            say("eMCP $who token: " . (isset($tools['error']) ? $tools['error'] : count($tools) . ' tools, ' . count($afina) . ' aFina: ' . implode(', ', $afina)));
+            $ok = !isset($tools['error']) && $afina !== [] && $ok;
+        }
+        $ok || fail('a check failed; see above');
         exit(0);
 
     case 'order':
         [$spec, $wait] = parseOrderOptions(array_slice($argv, 2));
-        payOrder(nextRef(), $spec, $wait);
+        $number = storefrontOrder($spec, $wait, nextKey());
+        $number !== null && report(inspect($number));
+        exit(0);
+
+    case 'pay':
+        $ref = $argv[2] ?? fail('usage: pay ORDER [card|sepa_debit]');
+        $i = inspect($ref) ?? fail("unknown order $ref");
+        (float) $i['outstanding'] > 0 || fail("{$i['number']} is paid; nothing is due");
+        say("{$i['outstanding']} EUR due on {$i['number']}. Open the order's pay page, choose a method and pay on the Stripe Checkout mock:");
+        say('  ' . publicUrl() . '/pay/?order=' . rawurlencode($i['identifier']));
+        say('Test orders only: a live order (guest) is refused, the live Stripe key is fake.');
         exit(0);
 
     case 'replay':
         $ref = $argv[2] ?? fail('usage: replay ORDER');
-        step('replay', $ref);
+        $i = inspect($ref) ?? fail("unknown order $ref");
+        $session = end($i['afina'])['remote'] ?? fail("order $ref has no Stripe payment");
+        $stored = http('GET', checkoutMock() . "/sessions/$session")['json'] ?? fail("the Checkout mock has no session $session");
+        $hook = end($stored['log']) ?: fail("session $session sent no webhook yet");
+        $r = postWebhook($hook['body']);
+        say("Stripe retry: the same {$hook['event']} (same event id and body, new signature) -> HTTP {$r['status']} {$r['body']}");
         sleep(1);
         report(settle($ref, 30) ?? inspect($ref));
         exit(0);
 
     case 'status':
         $ref = $argv[2] ?? fail('usage: status ORDER');
-        $i = inspect($ref) ?? fail("unknown order $ref; known: " . implode(', ', array_keys(state()['orders'] ?? [])));
-        report($i);
+        report(inspect($ref) ?? fail("unknown order $ref; known: " . implode(', ', array_keys(state()['refs'] ?? []))));
         exit(0);
 
     case 'map':
@@ -881,6 +1533,12 @@ switch ($action) {
         step('unmap', $argv[2] ?? fail('usage: unmap SKU'));
         exit(0);
 
+    case 'tokens':
+        foreach (state()['mcp'] ?? [] as $who => $t) {
+            say(sprintf('%-8s %s  (%s)', $who, $t['token'], implode(' ', $t['scopes'])));
+        }
+        exit(0);
+
     case 'seed-nosc':
     case 'verify-nosc':
         if ($action === 'seed-nosc') {
@@ -888,19 +1546,23 @@ switch ($action) {
             step('connections');
         }
         step('classes');
-        $ref = 'NOSC-9001';
         if ($action === 'seed-nosc') {
             say();
             say('== Payment without a shop');
-            step('order-none', $ref);
-            step('pay', $ref);
-            step('webhook', $ref);
+            step('nosc-pay');
+            $r = noscWebhook(state()['nosc']['payment_id'], state()['nosc']['session'], 1290);
+            say("Stripe: card 4242; signed checkout.session.completed -> HTTP {$r['status']}");
         }
-        $i = settle($ref, 60) ?? inspect($ref);
+        $i = waitFor(static function () {
+            deliverNow();
+            $i = stepJson('nosc-inspect');
+            $d = $i['deliveries'][0] ?? null;
+            return $d !== null && in_array($d['status'], ['dead', 'succeeded'], true) ? $i : null;
+        }, 60) ?? stepJson('nosc-inspect');
         $d = $i['deliveries'][0] ?? fail('aDolibarr got no delivery of PaymentCaptured');
-        say('  payment    ' . ($i['payment']['status'] ?? '?') . ', ' . count($i['captured_events']) . ' PaymentCaptured');
+        say('  payment    ' . ($i['status'] ?? '?') . ', ' . count($i['captured_events']) . ' PaymentCaptured');
         say("  delivery   {$d['status']} after {$d['attempts']} attempt(s): " . preg_replace('/\s+/', ' ', (string) $d['last_error']));
-        say('  EVO manager ' . rtrim((string) getenv('EVO_PUBLIC_URL'), '/') . '/manager/');
+        say('  EVO manager ' . publicUrl() . '/manager/');
         if ($d['status'] !== 'dead' || !str_contains((string) $d['last_error'], 'ORDER_SOURCE_MISSING')) {
             fail('aDolibarr did not stop with ORDER_SOURCE_MISSING');
         }
@@ -908,4 +1570,4 @@ switch ($action) {
         exit(0);
 }
 
-fail('usage: seed.php seed|verify|order|replay|status|map|unmap|seed-nosc|verify-nosc');
+fail('usage: seed.php seed|verify|order|pay|replay|status|map|unmap|tokens|seed-nosc|verify-nosc');
