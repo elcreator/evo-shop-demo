@@ -292,8 +292,8 @@ function createRefund(string $body, string $key): void
             stripeError(400, null, "Keys for idempotent requests can only be used with the same parameters they were first used with. Try using a key other than '$key' if you meant to execute a different request.",
                 null, 'idempotency_error');
         }
-        // Stripe replays the first response as it was, not the refund as it is now.
-        reply(200, $first['response'], ['Idempotent-Replayed: true', "Idempotency-Key: $key"]);
+        // Stripe replays the first response as it was, not the refund as it is now (records of older mocks lack it).
+        reply(200, $first['response'] ?? publicRefund(loadRefund($first['refund']) ?? notFound()), ['Idempotent-Replayed: true', "Idempotency-Key: $key"]);
         return;
     }
 
