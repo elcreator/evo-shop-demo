@@ -1,0 +1,48 @@
+{* Layout of the Hearth & Co. storefront (aLatteX file template). Every page extends it with {layout 'shop-base.latte'}. *}
+{var $shop = app('EvoShopDemo\Storefront')}
+{var $cart = $shop->cart()}
+{var $user = $shop->user()}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{$shop->token()}">
+    {* <title>, description and canonical come from sSeo (product pages: its product meta). *}
+    <link rel="stylesheet" href="/assets/shop/shop.css">
+    <script src="/assets/shop/shop.js" defer></script>
+</head>
+<body class="{block bodyClass}page{/block}">
+{if $shop->testMode()}
+    <div class="testbar" role="note">Test mode: your orders are test orders, paid on the local Stripe mock. No real money moves.</div>
+{/if}
+<header class="masthead">
+    <div class="wrap masthead__row">
+        <a class="brand" href="/"><span class="brand__mark" aria-hidden="true">◐</span> Hearth &amp; Co.</a>
+        <nav class="nav" aria-label="Categories">
+            {foreach $shop->categories() as $category}
+                <a href="{$category['url']}" class="{if $category['active']}is-active{/if}">{$category['title']}</a>
+            {/foreach}
+        </nav>
+        <div class="masthead__tools">
+            {if $user}
+                <a href="{$shop->url('account')}" class="tool">{$user['name'] ?: 'Account'}</a>
+            {else}
+                <a href="{$shop->url('login')}" class="tool">Sign in</a>
+            {/if}
+            <a href="{$shop->url('cart')}" class="tool tool--cart">Cart <span class="badge" data-cart-count>{$cart['count']}</span></a>
+        </div>
+    </div>
+</header>
+<main class="wrap main">
+{block content}{/block}
+</main>
+<footer class="footer">
+    <div class="wrap footer__row">
+        <p>Hearth &amp; Co. is the storefront of <strong>evo-shop-demo</strong>: Evolution CMS, sCommerce and the open a* stack. Nothing here is for sale.</p>
+        <p class="footer__small">Templates in Latte (aLatteX) · payments via aFina on a local Stripe mock · gift cards and promo codes by aVoucher · orders to Dolibarr by aDolibarr.</p>
+    </div>
+</footer>
+<div class="toast" data-toast hidden></div>
+</body>
+</html>

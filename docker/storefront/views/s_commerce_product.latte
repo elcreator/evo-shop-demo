@@ -1,0 +1,51 @@
+{* sCommerce renders every product page with the template whose alias is s_commerce_product; this is its Latte file. *}
+{layout 'shop-base.latte'}
+{block bodyClass}page page--product{/block}
+{block content}
+{var $shop = app('EvoShopDemo\Storefront')}
+{var $product = $shop->currentProduct()}
+{if !$product}
+    <p>This product is not available.</p>
+{else}
+<article class="product" data-product="{$product['id']}">
+    <div class="product__gallery">
+        <img class="product__image" src="{$product['cover']}" alt="{$product['title']}" width="640" height="640" data-main-image>
+        {if count($product['gallery']) > 1}
+            <div class="thumbs">
+                {foreach $product['gallery'] as $image}
+                    <button type="button" class="thumb" data-thumb="{$image}"><img src="{$image}" alt="" width="96" height="96"></button>
+                {/foreach}
+            </div>
+        {/if}
+    </div>
+    <div class="product__info">
+        <p class="crumbs"><a href="/">Home</a> / {$product['title']}</p>
+        <h1>{$product['title']}</h1>
+        {if $product['virtual']}<p class="tag tag--gift">Gift card · delivered by email right after payment</p>{/if}
+        <p class="product__price">{$product['price']}</p>
+        <p class="lead">{$product['intro']}</p>
+        <form class="buy" data-add>
+            <input type="hidden" name="productId" value="{$product['id']}">
+            {if $product['variants']}
+                <fieldset class="swatches">
+                    <legend>Colour</legend>
+                    {foreach $product['variants'] as $optionId => $variant}
+                        <label class="swatch">
+                            <input type="radio" name="optionId" value="{$optionId}" {if $iterator->first}checked{/if}>
+                            <span class="swatch__dot" style="background: {$variant['swatch']|noescape}"></span>
+                            <span>{$variant['label']}</span>
+                        </label>
+                    {/foreach}
+                </fieldset>
+            {else}
+                <input type="hidden" name="optionId" value="0">
+            {/if}
+            <label class="qty">Quantity <input type="number" name="quantity" value="1" min="1" max="20"></label>
+            <button class="button" type="submit">Add to cart</button>
+        </form>
+        <div class="prose">{$product['content']|noescape}</div>
+        <p class="sku">SKU {$product['sku']}</p>
+    </div>
+</article>
+{/if}
+{/block}

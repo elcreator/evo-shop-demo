@@ -1,0 +1,71 @@
+{layout 'shop-base.latte'}
+{block bodyClass}page page--checkout{/block}
+{block content}
+{var $shop = app('EvoShopDemo\Storefront')}
+{var $checkout = $shop->checkout()}
+<header class="pagehead"><h1>Checkout</h1></header>
+{if $checkout['empty']}
+    <p class="empty">Your cart is empty. <a href="/">Continue shopping</a></p>
+{else}
+{var $cart = $shop->cart()}
+{var $u = $checkout['user']}
+<div class="checkout">
+    <form id="checkout-form" class="checkout__form" data-checkout data-thanks="{$shop->url('thank-you')}" novalidate>
+        {if !$shop->user()}
+            <p class="note">Have an account? <a href="{$shop->url('login')}?return=/checkout/">Sign in</a> to fill in your details.</p>
+        {/if}
+        <fieldset>
+            <legend>Contact</legend>
+            <div class="row">
+                <label>First name <input name="user[first_name]" value="{$u['first_name'] ?? ''}" required autocomplete="given-name"></label>
+                <label>Last name <input name="user[last_name]" value="{$u['last_name'] ?? ''}" autocomplete="family-name"></label>
+            </div>
+            <div class="row">
+                <label>Email <input type="email" name="user[email]" value="{$u['email'] ?? ''}" required autocomplete="email"></label>
+                <label>Phone <input name="user[phone]" value="{$u['phone'] ?? ''}" placeholder="+421900000000" autocomplete="tel"></label>
+            </div>
+        </fieldset>
+        {if $checkout['requiresDelivery']}
+        <fieldset>
+            <legend>Delivery</legend>
+            {foreach $checkout['deliveries'] as $delivery}
+                <label class="method">
+                    <input type="radio" name="delivery[method]" value="{$delivery['name']}" {if $iterator->first}checked{/if} required>
+                    <span class="method__text"><strong>{$delivery['title']}</strong><small>{$delivery['description']}</small></span>
+                    <span class="method__brand">{$delivery['costText']}</span>
+                </label>
+            {/foreach}
+            <div class="row">
+                <label>Street <input name="user[address][street]" value="{$u['address']['street'] ?? ''}" autocomplete="street-address"></label>
+                <label>City <input name="user[address][city]" value="{$u['address']['city'] ?? ''}" autocomplete="address-level2"></label>
+            </div>
+            <div class="row">
+                <label>ZIP <input name="user[address][zip]" value="{$u['address']['zip'] ?? ''}" autocomplete="postal-code"></label>
+                <label>Country <input name="user[address][country]" value="{($u['address']['country'] ?? '') ?: 'SK'}" autocomplete="country"></label>
+            </div>
+        </fieldset>
+        {else}
+            <p class="note">Gift cards only: nothing to ship, the codes arrive by email.</p>
+        {/if}
+        {include 'shop-payment-methods.latte', payments: $checkout['payments']}
+        <label>Note for the shop <textarea name="comment" rows="2"></textarea></label>
+        <p class="form-error" data-error hidden></p>
+        <button class="button button--wide" type="submit">Place order · {$cart['total']}</button>
+    </form>
+    <aside class="checkout__summary">
+        <h2>Order summary</h2>
+        <ul class="summary">
+            {foreach $cart['items'] as $item}
+                <li><span>{$item['quantity']} × {$item['title']}{if $item['variant']} ({$item['variant']}){/if}</span><span>{$item['sum']}</span></li>
+            {/foreach}
+        </ul>
+        <p class="summary__total"><span>Goods incl. VAT</span><strong>{$cart['total']}</strong></p>
+        <p class="note">Delivery is added when you place the order. A promo code lowers the order total; the cart total above stays undiscounted.</p>
+        <h3>Gift card</h3>
+        [!aVoucherGiftCard!]
+        <h3>Promo code</h3>
+        [!aVoucherPromo!]
+    </aside>
+</div>
+{/if}
+{/block}

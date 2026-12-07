@@ -1,0 +1,33 @@
+{layout 'shop-base.latte'}
+{block bodyClass}page page--home{/block}
+{block content}
+{var $shop = app('EvoShopDemo\Storefront')}
+<section class="hero">
+    <div class="hero__text">
+        <p class="eyebrow">Home goods, made to last</p>
+        <h1>Slow mornings and warm evenings</h1>
+        <p>Stoneware mugs, soy candles, cotton towels and wool blankets, shipped by courier or ready for pickup in Bratislava. Gift cards arrive by email the moment you pay.</p>
+        <p><a class="button" href="{$shop->url('bedroom')}">Shop the bedroom</a> <a class="button button--ghost" href="{$shop->url('gifts')}">Gift cards</a></p>
+    </div>
+    <img class="hero__image" src="/assets/shop/hero.svg" alt="" width="640" height="420">
+</section>
+<section class="section">
+    <h2>Shop by room</h2>
+    <div class="rooms">
+        {foreach $shop->categories() as $category}
+            <a class="room" href="{$category['url']}">
+                <span class="room__title">{$category['title']}</span>
+                <span class="room__intro">{$category['intro']}</span>
+            </a>
+        {/foreach}
+    </div>
+</section>
+<section class="section">
+    <h2>New in</h2>
+    <div class="grid">
+        {foreach $shop->products() as $product}
+            {include 'shop-product-card.latte', product: $product}
+        {/foreach}
+    </div>
+</section>
+{/block}

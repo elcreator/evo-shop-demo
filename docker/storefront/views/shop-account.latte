@@ -1,0 +1,21 @@
+{layout 'shop-base.latte'}
+{block bodyClass}page page--account{/block}
+{block content}
+{var $shop = app('EvoShopDemo\Storefront')}
+{var $user = $shop->user()}
+<header class="pagehead"><h1>Your account</h1></header>
+{if !$user}
+    <p>Please <a href="{$shop->url('login')}">sign in</a>.</p>
+{else}
+    <p class="lead">Signed in as {$user['name']} ({$user['email']}). <a href="/shop/logout">Sign out</a></p>
+    {if $shop->testMode()}<p class="notice">Your orders are test orders on this stand (trusted test customer).</p>{/if}
+    <h2>Your gift cards</h2>
+    [!aVoucherCodes? &for=`account`!]
+    <h2>Your orders</h2>
+    {foreach $shop->orders() as $order}
+        {include 'shop-order.latte', order: $order}
+    {else}
+        <p>No orders yet.</p>
+    {/foreach}
+{/if}
+{/block}
