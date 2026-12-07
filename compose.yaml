@@ -1,5 +1,6 @@
-# evo-shop-demo: an Evolution CMS 3.5 shop (sCommerce + aFina + aFinaStripe + aDolibarr) takes
-# card payments against stripe-mock and exports paid orders to Dolibarr 20 as sales orders.
+# evo-shop-demo: a home-goods shop on Evolution CMS 3.5 with sCommerce and the open a* stack
+# (aFina, aFinaStripe, aVoucher, aDolibarr, aLatteX, aSocialAuth, aIMage, aDataForSeo, aMount,
+# aEvoAST, eMCP). Card payments run against stripe-mock, paid orders go to Dolibarr 20.
 #
 #   bin/demo.sh up        secrets, build, start, seed (see README)
 #   bin/demo.sh up-nosc   plus the same shop without sCommerce (profile nosc)
@@ -15,11 +16,22 @@ x-evo: &evo
     dockerfile: docker/evo/Dockerfile
     args:
       PACKAGES: ${PACKAGES:-local}
+      PACKAGE_VERSIONS: ${PACKAGE_VERSIONS:-}
     additional_contexts:
       evo: ${EVO_SRC:-../evolution}
       afina: ${AFINA_SRC:-docker/evo/no-package}
       afinastripe: ${AFINASTRIPE_SRC:-docker/evo/no-package}
       adolibarr: ${ADOLIBARR_SRC:-docker/evo/no-package}
+      avoucher: ${AVOUCHER_SRC:-docker/evo/no-package}
+      alattex: ${ALATTEX_SRC:-docker/evo/no-package}
+      asocialauth: ${ASOCIALAUTH_SRC:-docker/evo/no-package}
+      aimage: ${AIMAGE_SRC:-docker/evo/no-package}
+      adataforseo: ${ADATAFORSEO_SRC:-docker/evo/no-package}
+      amount: ${AMOUNT_SRC:-docker/evo/no-package}
+      aevoast: ${AEVOAST_SRC:-docker/evo/no-package}
+      emcp: ${EMCP_SRC:-docker/evo/no-package}
+      sseo: ${SSEO_SRC:-docker/evo/no-package}
+      sgallery: ${SGALLERY_SRC:-docker/evo/no-package}
   environment: &evo-env
     EVO_DB_HOST: evo-db
     EVO_DB_NAME: evo
@@ -28,10 +40,18 @@ x-evo: &evo
     EVO_ADMIN_PASSWORD_FILE: /run/secrets/evo_admin_password
     AFINA_SECRET_FILE: /run/secrets/afina_secret
     EVO_PUBLIC_URL: http://localhost:${DEMO_SHOP_PORT:-8621}
-    # aFinaStripe sends test-key calls here instead of api.stripe.com (never for live keys).
-    AFINA_STRIPE_API_BASE: http://stripe-mock:12111
+    SHOP_PORT: ${DEMO_SHOP_PORT:-8621}
+    # aFinaStripe sends test-key calls here instead of api.stripe.com (never for live keys): the
+    # local Checkout mock, which proxies the API to stripe-mock and serves the pay page.
+    AFINA_STRIPE_API_BASE: http://stripe-checkout:8080
+  # A live key is never sent anywhere but Stripe; the stand's live connection has a fake key, and
+  # api.stripe.com resolves to nowhere here, so a live (guest) card payment fails fast and offline.
+  extra_hosts:
+    - "api.stripe.com:127.0.0.1"
   volumes:
     - evo-custom:/var/www/html/core/custom
+    - evo-assets:/var/www/html/assets
+    - evo-storage:/var/www/html/core/storage
   secrets: [evo_db_password, evo_admin_password, afina_secret]
 
 x-evo-seed-env: &evo-seed-env
@@ -40,8 +60,13 @@ x-evo-seed-env: &evo-seed-env
   DOLIBARR_URL: http://dolibarr
   DOLIBARR_PUBLIC_URL: http://localhost:${DEMO_DOLIBARR_PORT:-8622}
   DOLIBARR_ADMIN_PASSWORD_FILE: /run/secrets/dolibarr_admin_password
+  DOLIBARR_DB_PASSWORD_FILE: /run/secrets/dolibarr_db_password
   STRIPE_SECRET_KEY_FILE: /run/secrets/stripe_secret_key
   STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/stripe_webhook_secret
+  JANA_PASSWORD_FILE: /run/secrets/jana_password
+  MANAGER_PASSWORD_FILE: /run/secrets/manager_password
+  MAILPIT_URL: http://mailpit:8025
+  STRIPE_CHECKOUT_URL: http://stripe-checkout:8080
 
 x-mariadb: &mariadb
   image: mariadb:10.11
@@ -52,9 +77,43 @@ x-mariadb: &mariadb
     retries: 40
 
 services:
-  # ---- Stripe API stand-in. It sends no webhooks: the seed signs and posts them.
+  # ---- Stripe API stand-in. It sends no webhooks: the seed and the Checkout mock sign and post them.
   stripe-mock:
     image: stripe/stripe-mock:latest
+
+  # Local Stripe Checkout mock: API proxy to stripe-mock plus the hosted pay page (:8624).
+  stripe-checkout:
+    image: evo-shop-demo-stripe-checkout:dev
+    build:
+      context: docker/stripe-checkout
+    environment:
+      STRIPE_MOCK_URL: http://stripe-mock:12111
+      PUBLIC_URL: http://localhost:${DEMO_STRIPE_CHECKOUT_PORT:-8624}
+      WEBHOOK_BASE: http://evo
+    ports:
+      - "127.0.0.1:${DEMO_STRIPE_CHECKOUT_PORT:-8624}:8080"
+    secrets: [stripe_webhook_secret]
+    volumes:
+      - stripe-checkout-data:/data
+      - evo-custom:/evo-custom:ro
+    depends_on: [stripe-mock]
+
+  # ---- Mail catcher: every mail of the shop (gift cards, order mails) lands here (:8625).
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:${DEMO_MAILPIT_PORT:-8625}:8025"
+
+  # ---- S3-compatible storage for aMount (bucket evo-shop), API on :8628.
+  s3:
+    image: adobe/s3mock:4.7.0
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: evo-shop
+      COM_ADOBE_TESTING_S3MOCK_STORE_RETAIN_FILES_ON_EXIT: "true"
+    ports:
+      - "127.0.0.1:${DEMO_S3_PORT:-8628}:9090"
+    volumes:
+      - s3-data:/s3mock
 
   # ---- Dolibarr 20
   dolibarr-db:
@@ -115,8 +174,15 @@ services:
     depends_on:
       evo-db:
         condition: service_healthy
+    environment:
+      <<: *evo-env
+      TERM_PASSWORD_FILE: /run/secrets/term_password
+    secrets: [evo_db_password, evo_admin_password, afina_secret, term_password]
     ports:
-      - "127.0.0.1:${DEMO_SHOP_PORT:-8621}:80"
+      - "127.0.0.1:${DEMO_SHOP_PORT:-8621}:${DEMO_SHOP_PORT:-8621}"
+      # The MCP Inspector runs in this container's network namespace; its ports are published here.
+      - "127.0.0.1:${DEMO_INSPECTOR_PORT:-8626}:${DEMO_INSPECTOR_PORT:-8626}"
+      - "127.0.0.1:${DEMO_INSPECTOR_SANDBOX_PORT:-8627}:${DEMO_INSPECTOR_SANDBOX_PORT:-8627}"
     healthcheck:
       test: ["CMD-SHELL", "test -f /var/www/html/core/custom/.demo-ready && curl -fsS -o /dev/null http://127.0.0.1/manager/"]
       interval: 5s
@@ -139,9 +205,12 @@ services:
     <<: *evo
     environment:
       <<: [*evo-env, *evo-seed-env]
-    secrets: [evo_db_password, evo_admin_password, afina_secret, dolibarr_admin_password, stripe_secret_key, stripe_webhook_secret]
+    secrets: [evo_db_password, evo_admin_password, afina_secret, dolibarr_admin_password, dolibarr_db_password, stripe_secret_key, stripe_webhook_secret, jana_password, manager_password, inspector_token]
     volumes:
       - evo-custom:/var/www/html/core/custom
+      - evo-assets:/var/www/html/assets
+      - evo-storage:/var/www/html/core/storage
+      - inspector-home:/inspector-home
       - ./docker/seed/seed.php:/demo/seed.php:ro
     command: ["php", "/demo/seed.php", "seed"]
     depends_on:
@@ -151,6 +220,24 @@ services:
         condition: service_healthy
     restart: "no"
     profiles: [tools]
+
+  # ---- MCP Inspector (official web UI) as the AI client of eMCP (:8626). It shares the evo
+  # container's network namespace, so the server URL is the shop's own http://localhost:8621.
+  inspector:
+    image: evo-shop-demo-inspector:dev
+    build:
+      context: docker/inspector
+    network_mode: "service:evo"
+    environment:
+      CLIENT_PORT: ${DEMO_INSPECTOR_PORT:-8626}
+      SERVER_PORT: ${DEMO_INSPECTOR_SANDBOX_PORT:-8627}
+    secrets: [inspector_token]
+    volumes:
+      - inspector-home:/home/node/.mcp-inspector
+    depends_on:
+      evo:
+        condition: service_healthy
+    restart: unless-stopped
 
   # ---- The same shop without sCommerce (profile nosc, bin/demo.sh up-nosc)
   evo-nosc-db:
@@ -172,13 +259,17 @@ services:
       <<: *evo-build
       args:
         PACKAGES: ${PACKAGES:-local}
+        PACKAGE_VERSIONS: ${PACKAGE_VERSIONS:-}
         WITH_SCOMMERCE: "0"
     environment: &evo-nosc-env
       <<: *evo-env
       EVO_DB_HOST: evo-nosc-db
       EVO_PUBLIC_URL: http://localhost:${DEMO_SHOP_NOSC_PORT:-8623}
+      SHOP_PORT: ${DEMO_SHOP_NOSC_PORT:-8623}
     volumes:
       - evo-nosc-custom:/var/www/html/core/custom
+      - evo-nosc-assets:/var/www/html/assets
+      - evo-nosc-storage:/var/www/html/core/storage
     depends_on:
       evo-nosc-db:
         condition: service_healthy
@@ -198,12 +289,15 @@ services:
       <<: *evo-build
       args:
         PACKAGES: ${PACKAGES:-local}
+        PACKAGE_VERSIONS: ${PACKAGE_VERSIONS:-}
         WITH_SCOMMERCE: "0"
     environment:
       <<: *evo-nosc-env
       EVO_ROLE: worker
     volumes:
       - evo-nosc-custom:/var/www/html/core/custom
+      - evo-nosc-assets:/var/www/html/assets
+      - evo-nosc-storage:/var/www/html/core/storage
     command: ["/usr/local/bin/evo-worker.sh"]
     depends_on:
       evo-nosc:
@@ -217,6 +311,7 @@ services:
       <<: *evo-build
       args:
         PACKAGES: ${PACKAGES:-local}
+        PACKAGE_VERSIONS: ${PACKAGE_VERSIONS:-}
         WITH_SCOMMERCE: "0"
     environment:
       <<: [*evo-nosc-env, *evo-seed-env]
@@ -224,6 +319,8 @@ services:
     secrets: [evo_db_password, evo_admin_password, afina_secret, dolibarr_admin_password, stripe_secret_key, stripe_webhook_secret]
     volumes:
       - evo-nosc-custom:/var/www/html/core/custom
+      - evo-nosc-assets:/var/www/html/assets
+      - evo-nosc-storage:/var/www/html/core/storage
       - ./docker/seed/seed.php:/demo/seed.php:ro
     command: ["php", "/demo/seed.php", "seed-nosc"]
     depends_on:
@@ -255,10 +352,27 @@ secrets:
     file: ./secrets/stripe_secret_key
   stripe_webhook_secret:
     file: ./secrets/stripe_webhook_secret
+  jana_password:
+    file: ./secrets/jana_password
+  manager_password:
+    file: ./secrets/manager_password
+  term_password:
+    file: ./secrets/term_password
+  inspector_token:
+    file: ./secrets/inspector_token
 
 volumes:
   evo-dbdata:
   evo-custom:
+  evo-assets:
+  # Caches, sessions, compiled templates and the task queue: shared by web, worker and seed, so a
+  # cache clear in one (the seed's) is seen by all.
+  evo-storage:
+  evo-nosc-assets:
+  evo-nosc-storage:
+  inspector-home:
+  stripe-checkout-data:
+  s3-data:
   evo-nosc-dbdata:
   evo-nosc-custom:
   dolibarr-dbdata:

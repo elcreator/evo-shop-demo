@@ -5,3 +5,4 @@ secrets/
 # Scratchpad
 tmp/
 vendor/
+.phpunit.result.cache
