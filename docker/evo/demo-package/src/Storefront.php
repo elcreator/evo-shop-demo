@@ -18,6 +18,9 @@ use Seiger\sCommerce\Services\OrderReferenceFormatter;
  */
 final class Storefront
 {
+    /** Delivery fields the checkout sends for a courier order, copied from the customer's address. */
+    public const DELIVERY_ADDRESS = ['address', 'city', 'zip', 'country'];
+
     /** Pages of the storefront by alias, created by the seed. */
     public function url(string $alias): string
     {
@@ -128,12 +131,20 @@ final class Storefront
         }
         $data = sCheckout::initCheckout();
         $deliveries = $data['requiresDelivery'] ? sCheckout::getDeliveries() : [];
+        // getDeliveries() carries no price: read the flat cost of each method.
+        $costs = DB::table('s_delivery_methods')->pluck('cost', 'name')->all();
         // aFina marks a method whose connection cannot take payments as available: false; never offer it.
         $payments = array_values(array_filter(sCheckout::getPayments(), static fn ($p) => ($p['available'] ?? true) !== false));
 
         return ['empty' => false, 'user' => $data['user'], 'requiresDelivery' => (bool) $data['requiresDelivery'],
-            'deliveries' => array_map(fn ($d) => $d + ['costText' => (float) ($d['cost'] ?? 0) > 0 ? $this->money((float) $d['cost']) : 'free'], $deliveries),
+            'deliveries' => array_map(fn ($d) => $d + ['costText' => self::costText($costs[$d['name'] ?? ''] ?? $d['cost'] ?? 0, $this->money(...))], $deliveries),
             'payments' => $payments, 'testMode' => $this->testMode()];
+    }
+
+    /** "free" or the money text of a delivery cost. */
+    public static function costText(mixed $cost, callable $money): string
+    {
+        return (float) $cost > 0 ? $money((float) $cost) : 'free';
     }
 
     /** Whether the signed-in customer is a trusted test customer (their orders are test orders). */
@@ -207,6 +218,9 @@ final class Storefront
             'discount' => is_array($promo) && isset($promo['total']) ? $this->money((float) $promo['total'] / (($promo['minor'] ?? false) ? 100 : 1)) : null,
             'test' => ($order->meta['integration']['environment'] ?? 'live') === 'test',
             'paymentMessage' => (string) ($order->payment_info['message'] ?? ''),
+            // A SEPA debit the bank has not confirmed yet: no "pay with another method" meanwhile.
+            'pending' => DB::table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $order->id)
+                ->where('method_code', 'sepa_debit')->where('status', 'pending')->exists(),
             'paymentCode' => (string) ($order->payment_info['error_code'] ?? ''),
         ];
     }

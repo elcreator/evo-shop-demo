@@ -422,8 +422,10 @@ function checkoutMock(): string
     return rtrim((string) (getenv('STRIPE_CHECKOUT_URL') ?: 'http://stripe-checkout:8080'), '/');
 }
 
-/** What the customer does on the Checkout mock's pay page: pay (card, or SEPA submitted), then SEPA settles. */
-/** Pays a Checkout Session on the mock; returns the URL Checkout sends the customer back to. */
+/**
+ * What the customer does on the Checkout mock's pay page: pay (card, or SEPA submitted), then SEPA
+ * settles. Returns the URL Checkout sends the customer back to.
+ */
 function mockPay(string $session, bool $sepa): ?string
 {
     $r = http('POST', checkoutMock() . "/pay/$session", ['Content-Type: application/x-www-form-urlencoded'], 'action=pay');
@@ -434,11 +436,11 @@ function mockPay(string $session, bool $sepa): ?string
     if ($sepa) {
         $r = http('POST', checkoutMock() . "/pay/$session", ['Content-Type: application/x-www-form-urlencoded'], 'action=confirm');
         in_array($r['status'], [200, 303], true) || fail("Checkout mock confirm: HTTP {$r['status']}");
+        $back ??= $r['headers']['location'] ?? null;
     }
-    if ($back !== null) {
-        say("  Stripe mock: paid, the customer returns to $back");
-        str_starts_with($back, publicUrl() . '/thank-you/?order=') || fail('Stripe Checkout does not return to the storefront thank-you page');
-    }
+    $back !== null || fail('Stripe Checkout sent the customer nowhere after paying');
+    say("  Stripe mock: paid, the customer returns to $back");
+    str_starts_with($back, publicUrl() . '/thank-you/?order=') || fail('Stripe Checkout does not return to the storefront thank-you page');
     $stored = http('GET', checkoutMock() . "/sessions/$session")['json'] ?? [];
     foreach ((array) ($stored['log'] ?? []) as $hook) {
         say("  Stripe mock: signed {$hook['event']} -> aFina webhook HTTP {$hook['status']}");
@@ -1220,6 +1222,7 @@ function storefrontOrder(array $spec, bool $wait = true, ?string $key = null): ?
     if (!empty($spec['promo'])) {
         $r = $shopper->form('/avoucher/promo', ['promo_code' => $spec['promo']]);
         say("  storefront: promo {$spec['promo']} -> HTTP {$r['status']} " . ($r['json']['message'] ?? ''));
+        $r['status'] === 200 || fail('the promo code was not accepted');
     }
     if (!empty($spec['giftcard'])) {
         $code = $spec['giftcard'];
@@ -1239,6 +1242,10 @@ function storefrontOrder(array $spec, bool $wait = true, ?string $key = null): ?
     $shipped = array_filter($spec['items'], static fn($l) => empty(CATALOGUE[productOf($l[0])[0]]['virtual'])) !== [];
     if ($shipped) {
         $data['delivery'] = ['method' => $spec['delivery']];
+        if ($spec['delivery'] === 'courier') {
+            // As the storefront's checkout script: the courier delivers to the customer's address.
+            $data['delivery'] += ['address' => $c['street'], 'city' => $c['city'], 'zip' => $c['zip'], 'country' => 'SK'];
+        }
     }
     $r = $shopper->json('/scommerce/set-order-data', $data);
     ($r['json']['success'] ?? false) || fail('set-order-data: HTTP ' . $r['status'] . ' ' . substr($r['body'], 0, 400));
@@ -1250,7 +1257,8 @@ function storefrontOrder(array $spec, bool $wait = true, ?string $key = null): ?
         . ($placed['success'] ? 'success' : 'payment refused') . ' - ' . ($placed['message'] ?? '') . (isset($placed['error_code']) ? " ({$placed['error_code']})" : '')
         . (isset($placed['redirectTo']) ? "; redirect {$placed['redirectTo']}" : ''));
     if ($key !== null) {
-        state(['orders' => [$key => ['number' => $i['number'], 'identifier' => $i['identifier'], 'id' => $i['id'], 'customer' => $spec['customer']]]]);
+        state(['orders' => [$key => ['number' => $i['number'], 'identifier' => $i['identifier'], 'id' => $i['id'], 'customer' => $spec['customer'],
+            'expect' => $spec['expect'] ?? 'paid']]]);
     }
     state(['refs' => [$i['number'] => ['identifier' => $i['identifier'], 'id' => $i['id'], 'customer' => $spec['customer']]]]);
 
@@ -1476,7 +1484,7 @@ switch ($action) {
         foreach (state()['orders'] ?? [] as $key => $o) {
             $i = inspect($o['number']) ?? fail("order $key ({$o['number']}) is gone");
             $exported = report($i);
-            $expect = SEED_ORDERS[$key]['expect'] ?? 'paid';
+            $expect = $o['expect'] ?? SEED_ORDERS[$key]['expect'] ?? 'paid';
             $ok = ($expect === 'unpaid' ? (float) $i['captured'] === 0.0 : $exported) && $ok;
             say();
         }

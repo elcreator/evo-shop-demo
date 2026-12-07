@@ -94,6 +94,11 @@
             button.disabled = true;
             try {
                 const data = formObject(checkout);
+                // The courier delivers to the customer's address: send it as the delivery's own fields.
+                if (data.delivery && data.delivery.method === 'courier' && data.user && data.user.address) {
+                    const a = data.user.address;
+                    Object.assign(data.delivery, { address: a.street || '', city: a.city || '', zip: a.zip || '', country: a.country || '' });
+                }
                 const saved = await post('/scommerce/set-order-data', data);
                 if (!saved.body.success) throw new Error(firstMessage(saved.body));
                 const placed = await post('/scommerce/process-order', {});

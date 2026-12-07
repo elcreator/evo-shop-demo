@@ -27,6 +27,19 @@ final class StorefrontTest extends TestCase
         }
     }
 
+    public function testCostText(): void
+    {
+        $money = static fn (float $v): string => number_format($v, 2) . ' EUR';
+        self::assertSame('3.90 EUR', Storefront::costText('3.90', $money));
+        self::assertSame('free', Storefront::costText('0.00', $money));
+        self::assertSame('free', Storefront::costText(null, $money));
+    }
+
+    public function testDeliveryAddressFields(): void
+    {
+        self::assertSame(['address', 'city', 'zip', 'country'], Storefront::DELIVERY_ADDRESS);
+    }
+
     public function testMoney(): void
     {
         self::assertSame('1 234.50 €', (new Storefront())->money(1234.5));
