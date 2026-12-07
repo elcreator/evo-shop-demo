@@ -310,7 +310,7 @@ nightly and by hand:
 The stand job reads the private package repositories with the repository secret
 `DEMO_REPO_TOKEN`: a fine-grained token with **Contents: read** on aFina, aFinaStripe, aDolibarr
 and aVoucher. Without it (or in a pull request from a fork) the job says so in its summary and
-skips the stand.
+skips the stand; `images.yml` skips the two evo images the same way.
 
 ## Ready-made images (optional)
 
