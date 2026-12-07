@@ -77,6 +77,7 @@ x-evo-seed-env: &evo-seed-env
   MANAGER_PASSWORD_FILE: /run/secrets/manager_password
   MAILPIT_URL: http://mailpit:8025
   STRIPE_CHECKOUT_URL: http://stripe-checkout:8080
+  STRIPE_CHECKOUT_PUBLIC_URL: http://localhost:${DEMO_STRIPE_CHECKOUT_PORT:-8624}
 
 x-mariadb: &mariadb
   image: mariadb:10.11

@@ -6,10 +6,10 @@
 #              `version` (or -) is the version Composer gives it
 name         source     repo                     ref      commit                                    package                version
 evolution    github     evolution-cms/evolution  3.5.x    d38e28a90da25778531f080e2c61ee5a8a269bbe  -                      -
-aFina        github     elcreator/aFina          main     a123d79354bc96691c10e1420a0b7bad2822333c  elcreator/afina        -
-aFinaStripe  github     elcreator/aFinaStripe    main     d1a5b1fff34cfbea052140f541530691c19cada3  elcreator/afinastripe  -
-aDolibarr    github     elcreator/aDolibarr      main     0e21fad9a8b7efd7dd8a3bcdcce7b58ab4d6b0fc  elcreator/adolibarr    -
-aVoucher     github     elcreator/aVoucher       main     e49af416315d6f6e5602be8fb5eb73afce717680  elcreator/avoucher     -
+aFina        github     elcreator/aFina          main     fed47b69ea5a61ffdf1489aa83d9034f990d1838  elcreator/afina        -
+aFinaStripe  github     elcreator/aFinaStripe    main     7887ed553ef84964590c7164ce7650e407d10079  elcreator/afinastripe  -
+aDolibarr    github     elcreator/aDolibarr      main     f8c50cd8045c2046a04bc92a61409b39c2968b92  elcreator/adolibarr    -
+aVoucher     github     elcreator/aVoucher       main     7d27212a8da31f43e572f5c6c763f9c4f1e8ce64  elcreator/avoucher     -
 aLatteX      packagist  elcreator/aLatteX        main     ce4be23aa08960174c86dede0a28108789662e53  elcreator/alattex      0.5.1
 aSocialAuth  github     elcreator/aSocialAuth    main     b0a84bee68451c576879a5aa9d998ac801bee32c  elcreator/asocialauth  0.3.x-dev
 aIMage       packagist  elcreator/aIMage         main     eebd0f645ef5a3b994d4c3b46c02f86c272ab225  elcreator/aimage       0.5.2

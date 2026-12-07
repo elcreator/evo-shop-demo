@@ -117,10 +117,10 @@ the delivery.
   opening stock, so the main path above cancels. For the walk, the constant was set to `1` in
   Dolibarr's `llx_const`, and the validation of the next order logged a stock movement *Order
   SO<yymm>-<nnnn> validated* (-1). The constant was then deleted again.
-- **Cancelled, not refunded.** A card order cancelled in the manager keeps its Stripe payment.
-  The stand offers no refund of a card payment in the manager ([scenario 12](12-afina-manager-module.md)).
-  Its payment status stays *Paid*, every event is skipped (`not_cancelled`) and the Dolibarr order
-  stays *validated*.
+- **Cancelled, not refunded.** A card order cancelled in the manager keeps its Stripe payment
+  until the admin refunds it on the order screen ([scenario 15](15-card-and-sepa-refunds.md)).
+  Until then its payment status stays *Paid*, every event is skipped (`not_cancelled`) and the
+  Dolibarr order stays *validated*.
 
 ## Why it holds
 

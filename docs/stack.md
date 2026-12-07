@@ -11,7 +11,7 @@ The integration kernel and payment layer that the other shop packages plug into.
 - `afina:deliver` worker: retries with backoff and keeps each order's events in order. While a service is down, its consumer pauses and is probed without using up attempts.
 - Connections with encrypted credentials (AES-256-GCM) and mappings from site values to service values. Remote operations run at most once per idempotency key.
 - sCommerce adapter: reads orders as snapshots (lines, SKUs, taxes, totals, delivery address) and publishes their changes.
-- Manager module **Modules > aFina** (Overview, Connections, Deliveries, Mappings, Payments, Consumers): retry or close deliveries, save mappings, resume consumers. There are no refund or capture buttons.
+- Manager module **Modules > aFina** (Overview, Connections, Deliveries, Mappings, Payments, Consumers): retry or close deliveries, save mappings, resume consumers. There are no refund or capture buttons; refunds start on the sCommerce order screen.
 - `afina.*` MCP tools over the same operations. Every change needs a permission and a reason.
 
 **Finance**
@@ -20,8 +20,9 @@ The integration kernel and payment layer that the other shop packages plug into.
 - Failed and expired payments publish `PaymentFailed`, and declined attempts per order are limited.
 - Internal payment sources, such as gift cards, record captures without a gateway.
 - sCommerce payment methods backed by aFina connections. Test orders use the test connection, and each capture becomes a row in the sCommerce payments ledger.
+- Refunds from the **Refund** button of the sCommerce order screen, with the separate permission `afina_refund`. The amount is reserved until the provider answers, so a form sent twice, or a second refund while one is unclear, never returns the same money twice. A confirmed refund publishes `PaymentRefunded` and becomes a refund row in the ledger; an unclear one is looked up at the provider again (`afina:finance:recover`).
 
-On the stand: Integration in [02](scenarios/02-duplicate-webhook.md), [03](scenarios/03-dolibarr-unreachable.md), [04](scenarios/04-unmapped-product.md), [12](scenarios/12-afina-manager-module.md) and [13](scenarios/13-mcp-agents.md). Finance in [01](scenarios/01-card-payment-to-dolibarr.md), [06](scenarios/06-payment-method-choice.md) and [11](scenarios/11-sepa-debit.md). Without sCommerce in [05](scenarios/05-without-scommerce.md).
+On the stand: Integration in [02](scenarios/02-duplicate-webhook.md), [03](scenarios/03-dolibarr-unreachable.md), [04](scenarios/04-unmapped-product.md), [12](scenarios/12-afina-manager-module.md) and [13](scenarios/13-mcp-agents.md). Finance in [01](scenarios/01-card-payment-to-dolibarr.md), [06](scenarios/06-payment-method-choice.md), [11](scenarios/11-sepa-debit.md) and [15](scenarios/15-card-and-sepa-refunds.md). Without sCommerce in [05](scenarios/05-without-scommerce.md).
 
 ## aFinaStripe
 
@@ -31,9 +32,10 @@ The Stripe Checkout provider for aFina Finance. Card and bank details stay on St
 - Opens one hosted Checkout Session per payment, with return URLs to the shop.
 - Checks the `Stripe-Signature` of every webhook. `checkout.session.*` and `payment_intent.*` events give exactly one capture per PaymentIntent.
 - SEPA stays pending while the debit is processing, and paying again reuses the session. A bounced debit or an expired session fails the payment.
+- Refunds through Stripe's Refunds API, partial ones included, for card and SEPA. A SEPA refund stays pending until `refund.updated` says it succeeded. Each refund carries the aFina refund id in its metadata, so its webhooks and a lookup by PaymentIntent find it again.
 - `AFINA_STRIPE_API_BASE` sends calls made with test keys to stripe-mock.
 
-On the stand, against the local Checkout mock: [01](scenarios/01-card-payment-to-dolibarr.md), [02](scenarios/02-duplicate-webhook.md), [05](scenarios/05-without-scommerce.md), [06](scenarios/06-payment-method-choice.md), [11](scenarios/11-sepa-debit.md).
+On the stand, against the local Checkout mock: [01](scenarios/01-card-payment-to-dolibarr.md), [02](scenarios/02-duplicate-webhook.md), [05](scenarios/05-without-scommerce.md), [06](scenarios/06-payment-method-choice.md), [11](scenarios/11-sepa-debit.md), [15](scenarios/15-card-and-sepa-refunds.md).
 
 ## aDolibarr
 
@@ -47,7 +49,7 @@ The Dolibarr ERP connector for aFina. It exports paid shop orders as Dolibarr sa
 - Checks mapping values with Dolibarr before they are saved. If you type a ref instead of an id, it suggests the id.
 - `adolibarr.*` MCP tools: status, unmapped, lookup, order, mapping.save, export.retry.
 
-On the stand: [01](scenarios/01-card-payment-to-dolibarr.md), [03](scenarios/03-dolibarr-unreachable.md), [04](scenarios/04-unmapped-product.md), [05](scenarios/05-without-scommerce.md), [07](scenarios/07-physical-order-with-delivery.md), [08](scenarios/08-mixed-order.md), [10](scenarios/10-promo-code.md), [13](scenarios/13-mcp-agents.md), [14](scenarios/14-cancelled-refunded-order.md).
+On the stand: [01](scenarios/01-card-payment-to-dolibarr.md), [03](scenarios/03-dolibarr-unreachable.md), [04](scenarios/04-unmapped-product.md), [05](scenarios/05-without-scommerce.md), [07](scenarios/07-physical-order-with-delivery.md), [08](scenarios/08-mixed-order.md), [10](scenarios/10-promo-code.md), [13](scenarios/13-mcp-agents.md), [14](scenarios/14-cancelled-refunded-order.md), [15](scenarios/15-card-and-sepa-refunds.md).
 
 ## aVoucher
 
@@ -149,10 +151,11 @@ The shop: catalogue, cart, checkout, orders and payments for Evolution CMS.
 - Cart, checkout and one-click checkout, with courier and pickup delivery.
 - Orders with status management, bulk actions, repeat orders and business order numbers.
 - Payments ledger with refund recording. The order's payment status is derived from it.
+- Capture, refund and cancel buttons per ledger row on the order screen, each behind its own permission, run by the order's payment method.
 - Order and payment events after commit, plus extension events (taxes, checkout context, before order create) that aFina and aVoucher hook into.
 - Integrations with sGallery, sSeo, sLang, sMultisite and sApi.
 
-On the stand: [01](scenarios/01-card-payment-to-dolibarr.md), [06](scenarios/06-payment-method-choice.md), [07](scenarios/07-physical-order-with-delivery.md), [14](scenarios/14-cancelled-refunded-order.md). The **Commerce** module appears in [12](scenarios/12-afina-manager-module.md).
+On the stand: [01](scenarios/01-card-payment-to-dolibarr.md), [06](scenarios/06-payment-method-choice.md), [07](scenarios/07-physical-order-with-delivery.md), [14](scenarios/14-cancelled-refunded-order.md), [15](scenarios/15-card-and-sepa-refunds.md). The **Commerce** module appears in [12](scenarios/12-afina-manager-module.md).
 
 ## sSeo
 

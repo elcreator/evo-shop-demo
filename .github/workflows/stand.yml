@@ -47,6 +47,8 @@ jobs:
           tools: phpunit:11
       - name: Checkout mock resends an undelivered webhook
         run: php docker/stripe-checkout/tests/webhook-retry-test.php
+      - name: Checkout mock refunds (idempotency, list, webhooks, SEPA pending)
+        run: php docker/stripe-checkout/tests/refunds-test.php
       - name: stand package unit tests
         run: phpunit -c docker/evo/demo-package/phpunit.xml
 
