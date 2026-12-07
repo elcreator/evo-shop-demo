@@ -60,8 +60,9 @@ other package versions.
   8621 (shop), 8622 (ERP), 8623 (shop variant), 8624 (Checkout mock), 8625 (Mailpit), 8626 and
   8627 (MCP Inspector), 8628 (S3Mock). `bin/demo.sh up` refuses to start when another container
   or any other process holds one of them.
-- **Secrets.** Generated per stand by `bin/demo.sh` into `secrets/` (gitignored), written once
-  and passed to containers as compose secrets (`*_FILE` variables), never as plain environment
+- **Secrets.** Generated per stand by `bin/demo.sh` into `secrets/` (gitignored;
+  `secrets/projects/<project>/` for a second compose project, `DEMO_SECRETS_DIR` in
+  `compose.yaml`), written once and passed to containers as compose secrets (`*_FILE` variables), never as plain environment
   values. Payment keys are fakes accepted only by the mock (`sk_test_demo...`, `whsec_demo...`).
   Paid APIs (aIMage, aDataForSeo) run against local mocks. Nothing secret and no real key is ever
   committed.
@@ -87,9 +88,27 @@ other package versions.
 
 ## Package versions
 
-The image takes Evolution CMS from `EVO_SRC` (an EVO 3.5.x tree with `core/composer.json`) and the
-elcreator packages, sGallery, sSeo and eMCP either from local working copies or from Packagist.
-sCommerce always comes from Packagist (`seiger/scommerce ^1.4.2`).
+`PACKAGES` in `.env` picks the sources (stage `sources-<PACKAGES>` of `docker/evo/Dockerfile`).
+
+### Pinned commits (`PACKAGES=github`, the default)
+
+`docker/evo/sources.lock` has one row per source: name, `github` or `packagist`, repository, ref,
+commit, Composer package and version. The build stage runs `docker/evo/sources.php fetch`: the
+`github` rows (and the Evolution CMS tree) are downloaded as GitHub tarballs of their commit and
+installed as path packages, the `packagist` rows are required at their exact version, on top of
+`docker/evo/composer.github.json`. `bin/demo.sh pin` rewrites the lock from the current heads
+(`sources.php pin`) and picks `packagist` whenever a release has the same code as the head, so
+only docs, tests or CI files differ.
+
+Private repositories are read with the BuildKit secret `github_token` (compose takes it from
+`GITHUB_TOKEN`, which `bin/demo.sh` fills from `gh auth token` when unset). The secret is only
+mounted into the RUN steps that download; it is never written to a layer.
+
+### Other modes
+
+With `local` or `packagist` the image takes Evolution CMS from `EVO_SRC` (an EVO 3.5.x tree with
+`core/composer.json`) and the elcreator packages, sGallery, sSeo and eMCP either from local working
+copies or from Packagist. sCommerce always comes from Packagist (`seiger/scommerce ^1.4.2`).
 
 ### Local working copies (`PACKAGES=local`)
 
@@ -109,8 +128,9 @@ require by version (sGallery, sSeo) get a `version` derived from their checkout'
 bin/demo.sh compose exec evo cat /usr/local/share/demo-packages.txt
 ```
 
-The Dockerfile sets Composer's `platform.php` to 8.4.0 inside the image copy, because sCommerce
-needs PHP 8.4 while an EVO checkout may pin an older platform for its own tests.
+The Dockerfile sets Composer's `platform.php` to the image's own PHP version inside the image copy,
+because sCommerce needs PHP 8.4 while an EVO checkout may pin an older platform for its own tests, and
+`roave/security-advisories` refuses PHP releases with known advisories.
 
 ### Packagist (`PACKAGES=packagist`)
 

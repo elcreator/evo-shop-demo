@@ -8,16 +8,18 @@
  *                session on later reads.
  * - /pay/{id}    the hosted payment page a customer is redirected to. "Pay" confirms a PaymentIntent
  *                on stripe-mock, signs the webhook Stripe would send with the stand's whsec_ secret,
- *                posts it to aFina and sends the browser to the success URL. SEPA Direct Debit is
- *                delayed as at Stripe: the session completes unpaid, and a second button posts the
- *                bank's checkout.session.async_payment_succeeded.
+ *                posts it to aFina and sends the browser to the success URL once the shop answered
+ *                200. Otherwise the session keeps the undelivered event (`webhook_ok` false) and the
+ *                page offers "Resend webhook" (the same event, signed again, as Stripe's retries).
+ *                SEPA Direct Debit is delayed as at Stripe: the session completes unpaid, and a second
+ *                button posts the bank's checkout.session.async_payment_succeeded.
  *
  * Test mode only: nothing here talks to Stripe. The secret key is whatever aFinaStripe sends.
  */
 
 declare(strict_types=1);
 
-const STORE = '/data/sessions';
+define('STORE', getenv('STORE_DIR') ?: '/data/sessions');
 const API_VERSION = '2026-11-18.endive';
 
 $mock = rtrim((string) (getenv('STRIPE_MOCK_URL') ?: 'http://stripe-mock:12111'), '/');
@@ -133,7 +135,13 @@ function pay(string $mock, array $session, string $action): void
     if ($action === 'cancel') {
         redirect($session['cancel_url']);
     }
-    if ($session['status'] === 'open') {
+    if ($action === 'resend' && !delivered($session)) {
+        $result = post($session, $session['pending']);
+        // Delivered: a card payment, or a paid SEPA debit, returns to the shop; a submitted SEPA debit waits for the bank.
+        $result['status'] === 200 && $session['payment_status'] === 'paid' ? redirect($session['success_url']) : page($session, $result);
+        return;
+    }
+    if ($session['status'] === 'open' && $action === 'pay') {
         $key = 'Authorization: Bearer ' . (getenv('STRIPE_MOCK_KEY') ?: 'sk_test_local_mock');
         $form = $sepa
             ? ['type' => 'sepa_debit', 'sepa_debit' => ['iban' => 'DE89370400440532013000'], 'billing_details' => ['name' => 'Demo customer', 'email' => 'customer@example.test']]
@@ -145,33 +153,29 @@ function pay(string $mock, array $session, string $action): void
         $session['payment_intent'] = (string) (json_decode($pi, true)['id'] ?? 'pi_local_' . bin2hex(random_bytes(8)));
         $session['status'] = 'complete';
         $session['payment_status'] = $sepa ? 'unpaid' : 'paid';
-        $result = webhook('checkout.session.completed', $session);
-        $session['log'][] = $result;
-        save($session);
-        if (!$sepa) {
-            $result['status'] === 200 ? redirect($session['success_url']) : page($session, $result);
-            return;
-        }
-        page($session, $result);
+        $result = post($session, event('checkout.session.completed', $session));
+        $result['status'] === 200 && !$sepa ? redirect($session['success_url']) : page($session, $result);
         return;
     }
-    if ($sepa && $action === 'confirm' && $session['payment_status'] === 'unpaid') {
+    if ($sepa && $action === 'confirm' && $session['payment_status'] === 'unpaid' && delivered($session)) {
         $session['payment_status'] = 'paid';
-        $result = webhook('checkout.session.async_payment_succeeded', $session);
-        $session['log'][] = $result;
-        save($session);
+        $result = post($session, event('checkout.session.async_payment_succeeded', $session));
         $result['status'] === 200 ? redirect($session['success_url']) : page($session, $result);
         return;
     }
-    redirect($session['success_url']);
+    // Back to the shop only when it has the event; until then the page offers the resend.
+    delivered($session) && $session['payment_status'] === 'paid' ? redirect($session['success_url']) : page($session);
 }
 
-/** @return array{event: string, status: int} */
-function webhook(string $type, array $session): array
+/** Sessions stored before `webhook_ok` existed count as delivered. */
+function delivered(array $session): bool
 {
-    $state = json_decode((string) @file_get_contents('/evo-custom/demo-seed.json'), true) ?: [];
-    $connection = $state['connections']['stripe']['public_id'] ?? '';
-    $secret = trim((string) @file_get_contents('/run/secrets/stripe_webhook_secret'));
+    return ($session['webhook_ok'] ?? true) === true;
+}
+
+/** @return array{type: string, body: string} the event Stripe would send for the session's current state */
+function event(string $type, array $session): array
+{
     $event = ['id' => 'evt_local_' . bin2hex(random_bytes(12)), 'object' => 'event', 'api_version' => API_VERSION,
         'type' => $type, 'livemode' => false, 'created' => time(),
         'data' => ['object' => ['id' => $session['id'], 'object' => 'checkout.session', 'mode' => 'payment',
@@ -179,12 +183,31 @@ function webhook(string $type, array $session): array
             'amount_total' => $session['amount_total'], 'currency' => $session['currency'],
             'allowed_payment_method_types' => $session['allowed_payment_method_types'],
             'client_reference_id' => $session['client_reference_id'], 'metadata' => $session['metadata']]]];
-    $body = json_encode($event, JSON_UNESCAPED_SLASHES);
+    return ['type' => $type, 'body' => json_encode($event, JSON_UNESCAPED_SLASHES)];
+}
+
+/**
+ * Signs and posts the event to aFina, logs the answer and saves the session: delivered on HTTP 200,
+ * otherwise kept as `pending` for the resend.
+ *
+ * @param array{type: string, body: string} $event
+ * @return array{event: string, status: int, response: string, body: string}
+ */
+function post(array &$session, array $event): array
+{
+    $state = json_decode((string) @file_get_contents('/evo-custom/demo-seed.json'), true) ?: [];
+    $connection = $state['connections']['stripe']['public_id'] ?? '';
+    $secret = trim((string) @file_get_contents('/run/secrets/stripe_webhook_secret'));
     $t = time();
-    $signature = hash_hmac('sha256', "$t.$body", $secret);
+    $signature = hash_hmac('sha256', "$t.{$event['body']}", $secret);
     $url = rtrim((string) (getenv('WEBHOOK_BASE') ?: 'http://evo'), '/') . '/afina/finance/webhooks/' . $connection;
-    [$status, $response] = http('POST', $url, ['Content-Type: application/json', "Stripe-Signature: t=$t,v1=$signature"], $body);
-    return ['event' => $type, 'status' => $status, 'response' => substr($response, 0, 300), 'body' => $body];
+    [$status, $response] = http('POST', $url, ['Content-Type: application/json', "Stripe-Signature: t=$t,v1=$signature"], $event['body']);
+    $result = ['event' => $event['type'], 'status' => $status, 'response' => substr($response, 0, 300), 'body' => $event['body']];
+    $session['log'][] = $result;
+    $session['webhook_ok'] = $status === 200;
+    $session['pending'] = $status === 200 ? null : $event;
+    save($session);
+    return $result;
 }
 
 function page(array $session, ?array $result = null): void
@@ -202,6 +225,7 @@ function page(array $session, ?array $result = null): void
         . 'h1{font-size:28px;margin:.2em 0}.field{border:1px solid #e3e8ee;border-radius:6px;padding:10px 12px;margin:8px 0;color:#425466;font-family:ui-monospace,monospace}'
         . 'button{width:100%;padding:12px;border:0;border-radius:6px;background:#635bff;color:#fff;font-size:16px;font-weight:600;cursor:pointer;margin-top:12px}'
         . 'button.secondary{background:#e3e8ee;color:#1a1f36}.note{font-size:13px;color:#697386}.status{background:#f0f4ff;border-radius:6px;padding:10px;margin-top:12px}'
+        . '.status.error{background:#fff4f4;color:#a1131a}'
         . '</style></head><body><main class="box">'
         . '<div class="mock">Stripe Checkout &middot; local mock</div>'
         . '<p class="note">' . $h($session['name']) . '</p><h1>' . $h($amount) . '</h1>';
@@ -211,6 +235,11 @@ function page(array $session, ?array $result = null): void
             : '<p>Card</p><div class="field">4242 4242 4242 4242</div><div class="field">12 / ' . ((int) date('y') + 2) . ' &nbsp; CVC 123</div>';
         echo '<form method="post"><input type="hidden" name="action" value="pay"><button id="pay">Pay ' . $h($amount) . '</button></form>'
             . '<form method="post"><input type="hidden" name="action" value="cancel"><button class="secondary" id="cancel">Cancel and return to the shop</button></form>';
+    } elseif (!delivered($session)) {
+        $last = end($session['log']) ?: ['status' => 0];
+        echo '<div class="status error" id="undelivered">The shop has not confirmed the webhook ' . $h($session['pending']['type'] ?? '')
+            . ' (last answer HTTP ' . $h($last['status']) . '). Stripe would retry it; send it again once the shop is reachable.</div>'
+            . '<form method="post"><input type="hidden" name="action" value="resend"><button id="resend">Resend webhook</button></form>';
     } elseif ($sepa && $session['payment_status'] === 'unpaid') {
         echo '<div class="status" id="pending">Mandate accepted. The debit is processing; at Stripe this takes several business days.</div>'
             . '<form method="post"><input type="hidden" name="action" value="confirm"><button id="confirm">Bank confirms the debit (send async_payment_succeeded)</button></form>';

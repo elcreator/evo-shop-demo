@@ -1,0 +1,20 @@
+{
+    "name": "evolutioncms/custom",
+    "description": "evo-shop-demo, PACKAGES=github: sources.php adds the packages of sources.lock (GitHub rows as path packages, Packagist rows by exact version); the stand's own glue (demo-stand) and these extras stay as they are",
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../../../../../packages/demo-stand",
+            "options": {
+                "symlink": false
+            }
+        }
+    ],
+    "require": {
+        "evo-shop-demo/stand": "*@dev",
+        "league/flysystem-aws-s3-v3": "^3.10",
+        "spatie/image": "^3"
+    }
+}

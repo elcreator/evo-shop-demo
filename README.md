@@ -1,5 +1,60 @@
 # evo-shop-demo
 
+```bash
+git clone https://github.com/elcreator/evo-shop-demo.git
+cd evo-shop-demo
+bin/demo.sh up
+```
+
+[![stand](https://github.com/elcreator/evo-shop-demo/actions/workflows/stand.yml/badge.svg)](https://github.com/elcreator/evo-shop-demo/actions/workflows/stand.yml)
+
+`bin/demo.sh up` checks Docker, the ports and the disk, writes `.env` and per-stand secrets,
+builds the images from the package commits pinned in
+[docker/evo/sources.lock](docker/evo/sources.lock), starts everything, seeds the shop, runs
+`verify` and prints every URL and sign-in. The first run builds the images and takes a while;
+run it again at any time, it only does what is missing. `bin/demo.sh reset` starts over from scratch.
+
+## What to open
+
+| | |
+|---|---|
+| Storefront | <http://localhost:8621/>: sign in as `jana.test@example.test` (password printed by `up`) and buy with card `4242 4242 4242 4242` |
+| EVO manager | <http://localhost:8621/manager/>: `admin`, or `manager` (role Shop manager) |
+| Dolibarr ERP | <http://localhost:8622/>: every paid order arrives as a sales order |
+| Mailpit | <http://localhost:8625/>: gift card codes and order mails |
+| Stripe Checkout mock | <http://localhost:8624/>: the pay page the shop sends customers to |
+| MCP Inspector | <http://localhost:8626/> (link with token printed by `up`): the shop's MCP tools as an AI agent sees them |
+| Terminal | <http://localhost:8621/term/> |
+
+`bin/demo.sh credentials` prints the sign-ins again; [URLs and sign-ins](#urls-and-sign-ins) has
+the details and [Scenarios](#scenarios) the walkthroughs.
+
+## Requirements
+
+- Docker with Compose v2, and at least 6 GB of free disk for the first build (`up` checks it). On Windows, run
+  `bin/demo.sh` from Git Bash (or MSYS2); it calls `docker.exe`.
+- The ports 8621-8628 free on 127.0.0.1 (other ports: set `DEMO_*_PORT` in `.env`).
+- Network access during the build (GitHub, Packagist, Docker Hub).
+- While some package repositories are private (aFina, aFinaStripe, aDolibarr, aVoucher): read
+  access to them, either `GITHUB_TOKEN` in the environment or a signed-in GitHub CLI (`gh auth
+  login`). The token is handed to the build as a BuildKit secret; it never lands in an image layer,
+  a file or the log. Once the repositories are public, nothing is needed.
+
+## The stack in short
+
+Each package below is described in [docs/stack.md](docs/stack.md): what its main branch does today
+and where the stand shows it.
+
+- **Shop:** Evolution CMS 3.5, sCommerce (catalogue, cart, checkout, orders, payments ledger),
+  sGallery, sSeo, aLatteX (Latte templates), aSocialAuth (customer sign-in).
+- **Money and ERP:** aFina (connections, mappings, payments, event outbox, deliveries),
+  aFinaStripe (Stripe Checkout: card, SEPA), aVoucher (gift cards, promo codes), aDolibarr
+  (paid orders to Dolibarr).
+- **AI and tools:** eMCP (MCP endpoint), aIMage (AI image jobs), aDataForSeo (SEO research),
+  aMount (S3 and other storage), aEvoAST (code index for agents).
+
+## About
+
 A runnable demo of the open-source Evolution CMS commerce stack: **Hearth & Co.**, a small
 home-goods shop with an English storefront written in Latte, card and SEPA payments through
 Stripe Checkout, gift cards and promo codes, and every paid order exported to the Dolibarr ERP.
@@ -30,8 +85,6 @@ numbered steps, the command or click for each, and the output you should see.
 | aEvoAST | code index of the site for agents (`php artisan ast:parse` and `ast:merge`, no embeddings on the stand; `ast:search` in the terminal) |
 | [Dolibarr](https://www.dolibarr.org/) 20, MariaDB | the ERP |
 
-Not on the stand: aPhalcon, aSync (the hosted sync service) and aFinaBuymeacoffee.
-
 ## Services and ports
 
 All ports are bound to 127.0.0.1. `bin/demo.sh up` refuses to start when one of them is taken.
@@ -46,28 +99,22 @@ All ports are bound to 127.0.0.1. `bin/demo.sh up` refuses to start when one of 
 | 8626, 8627 | MCP Inspector (official web UI) and its proxy |
 | 8628 | S3Mock, bucket `evo-shop` |
 
-## Requirements
-
-- Docker with Compose v2. On Windows, run `bin/demo.sh` from Git Bash or MSYS2; it calls
-  `docker.exe`.
-- About 4 GB of disk for the images, and the ports above free.
-- Network access during the image build (Composer, ttyd release binary).
-- Local checkouts of Evolution CMS 3.5.x and of the packages until they are on Packagist (see
-  [Package sources](#package-sources)).
-
-## Quick start
+## Commands
 
 ```bash
-cp .env.example .env      # then set the package paths in .env (bin/demo.sh does the copy too)
-bin/demo.sh up            # secrets, build, start, seed: about 10 minutes the first time
+bin/demo.sh up            # the whole stand; idempotent
 bin/demo.sh credentials   # every URL, sign-in and token of this stand
 bin/demo.sh verify        # every URL, the demo orders, Dolibarr, the gift card mail, the MCP tools
+bin/demo.sh e2e           # a fresh order end to end: checkout, card on the mock, webhook, ledger,
+                          # Dolibarr export, gift card mail, MCP tools
+bin/demo.sh reset         # delete the stand's data and secrets, then up again
+bin/demo.sh help          # everything else (scenario commands, down, destroy, compose ...)
 ```
 
 ## URLs and sign-ins
 
-Passwords and tokens are generated per stand into `secrets/` (gitignored);
-`bin/demo.sh credentials` prints them all.
+Passwords and tokens are generated per stand into `secrets/` (gitignored; a second stand gets
+`secrets/projects/<project>/`); `bin/demo.sh credentials` prints them all.
 
 | | URL | Sign in |
 |---|---|---|
@@ -198,7 +245,7 @@ gets an answer from Dolibarr: see the scenarios.
 
 | Real thing | On the stand |
 |---|---|
-| Stripe API and Checkout | `stripe/stripe-mock` behind a small Checkout mock (`docker/stripe-checkout`): a pay page, the session state stripe-mock lacks, and signed webhooks. aFinaStripe sends test-key calls there through `AFINA_STRIPE_API_BASE`. |
+| Stripe API and Checkout | `stripe/stripe-mock` behind a small Checkout mock (`docker/stripe-checkout`): a pay page, the session state stripe-mock lacks, and signed webhooks. Until the shop answers a webhook with 200 the customer stays on the pay page, which offers **Resend webhook** (the same event, as Stripe's retries). aFinaStripe sends test-key calls there through `AFINA_STRIPE_API_BASE`. |
 | Mail | Mailpit |
 | S3 | S3Mock |
 | ai.artur.work (aIMage) | **local mock** gateway (`docker/aimage-mock`), key `mock-demo-key` |
@@ -218,6 +265,10 @@ These work around gaps outside the stand; each is marked in the code:
 - **Links from the worker.** Gift card mails are sent by the queue worker, which has no request
   to take the host and port from; `EVO_SITE_HOSTNAMES` in `compose.yaml` pins them to the published
   address.
+- **Removing one towel colour from the cart.** sCommerce's `remove-from-cart` takes a product id
+  only and drops every colour of it. The cart's Remove button calls the stand's
+  `POST /shop/cart/remove-line` (`CartLines` in `docker/evo/demo-package`), which removes the
+  product and adds its other colours back with their quantities; the seed checks it on every run.
 - **The courier's zip and country.** The storefront sends the customer's street and city in
   sCommerce's own courier fields (`delivery.courier.street`, `city`), which aFina lifts into the
   order snapshot for aDolibarr's public note. sCommerce's courier has no zip or country field, so
@@ -230,15 +281,69 @@ These work around gaps outside the stand; each is marked in the code:
 ```bash
 bin/demo.sh down          # stop; volumes and secrets stay, `up` resumes
 bin/demo.sh destroy       # stop and delete volumes, secrets and seed state; `up` starts fresh
+bin/demo.sh reset         # destroy, then up
 ```
 
-Both act on the compose project `evo-shop-demo` only.
+All of them act on the stand's compose project only (`COMPOSE_PROJECT_NAME`, default
+`evo-shop-demo`), including its secrets: `secrets/` for `evo-shop-demo`,
+`secrets/projects/<project>/` for any other, so resetting one stand never changes the passwords of
+another. A second stand on the same machine needs its own project name and ports, set in the
+environment or in its `.env`:
 
-## Package sources
+```bash
+COMPOSE_PROJECT_NAME=evo-shop-demo-2 DEMO_SHOP_PORT=8721 DEMO_DOLIBARR_PORT=8722 DEMO_SHOP_NOSC_PORT=8723 \
+DEMO_STRIPE_CHECKOUT_PORT=8724 DEMO_MAILPIT_PORT=8725 DEMO_INSPECTOR_PORT=8726 \
+DEMO_INSPECTOR_SANDBOX_PORT=8727 DEMO_S3_PORT=8728 bin/demo.sh up
+```
 
-The elcreator packages are not on Packagist yet, so the image copies local checkouts (build
-contexts) and installs them with Composer path repositories. Their paths live in `.env`, relative
-to this repository (see `.env.example` for the full list):
+## Continuous integration
+
+[.github/workflows/stand.yml](.github/workflows/stand.yml) runs on every push and pull request,
+nightly and by hand:
+
+- a fast job: `shellcheck bin/demo.sh`, `docker compose config`, the links of README and docs,
+  `sources.lock`, the Checkout mock's webhook resend test and the stand package's unit tests;
+- the stand job: `bin/demo.sh up` from a clean checkout on `ubuntu-latest` (PACKAGES=github),
+  `bin/demo.sh verify`, then `bin/demo.sh e2e`. On a failure it uploads the compose logs and the
+  `verify` output as the artifact `stand-logs`.
+
+The stand job reads the private package repositories with the repository secret
+`DEMO_REPO_TOKEN`: a fine-grained token with **Contents: read** on aFina, aFinaStripe, aDolibarr
+and aVoucher. Without it (or in a pull request from a fork) the job says so in its summary and
+skips the stand.
+
+## Ready-made images (optional)
+
+[.github/workflows/images.yml](.github/workflows/images.yml) publishes the stand's images from
+`main`, and only from CI: `ghcr.io/elcreator/evo-shop-demo-evo` (the shop with its storefront and
+the aIMage mock gateway; the seed and the worker run on it), `-evo-nosc`, `-stripe-checkout` and
+`-inspector`, each tagged `main` and with the commit sha. The same command then pulls instead of
+building:
+
+```bash
+DEMO_IMAGES=ghcr bin/demo.sh up                       # tag main
+DEMO_IMAGES=ghcr DEMO_IMAGE_TAG=<sha> bin/demo.sh up  # an exact commit
+```
+
+The GHCR packages follow the repository's visibility, so they are private while the repository
+is. Until then, sign in first: `gh auth token | docker login ghcr.io -u <your GitHub user>
+--password-stdin` (the token needs `read:packages`).
+
+## For package developers
+
+`PACKAGES` in `.env` picks where Evolution CMS and the packages come from:
+
+| `PACKAGES` | Sources |
+|---|---|
+| `github` (default) | [docker/evo/sources.lock](docker/evo/sources.lock): repository, ref and commit of the CMS tree and of every package. A row whose code is in a Packagist release installs from Packagist; the others are GitHub tarballs of the commit, installed as Composer path packages. |
+| `local` | your working copies, as build contexts: `EVO_SRC` and the `*_SRC` paths in `.env` |
+| `packagist` | Packagist, with the constraints in `docker/evo/composer.packagist.json` (the CMS tree still from `EVO_SRC`) |
+
+`bin/demo.sh pin` moves `sources.lock` to the current head of every package's `main` (Evolution
+CMS: `3.5.x`; sCommerce and sGallery: their newest release) and chooses Packagist or GitHub per
+row. Commit the result to move the stand and CI forward.
+
+For `local`, the paths are relative to this repository (see `.env.example` for the full list):
 
 ```
 PACKAGES=local
@@ -250,10 +355,8 @@ AVOUCHER_SRC=../aVoucher
 ...
 ```
 
-Point them at the newest branch of each package (a worktree works). Composer runs only inside the
-image build; the checkouts are never modified. Once the packages are published, set
-`PACKAGES=packagist` in `.env` and run `bin/demo.sh up`: the image then requires them from
-Packagist with the constraints in `docker/evo/composer.packagist.json`. Details in
+Point them at the branch you work on (a worktree works). Composer runs only inside the image
+build; the checkouts are never modified. Details in
 [docs/reuse.md](docs/reuse.md#package-versions).
 
 ## Not real
