@@ -21,6 +21,9 @@
 #   bin/demo.sh pay ORDER        the storefront pay page of an order that still owes money
 #   bin/demo.sh replay ORDER     re-post the order's last Stripe webhook (same bytes, new signature)
 #   bin/demo.sh status ORDER     payment, ledger, deliveries and the Dolibarr order of ORDER
+#   bin/demo.sh refund ORDER [AMOUNT|rest] [--twice]
+#                                the admin refunds the card or SEPA payment on the order screen
+#   bin/demo.sh refund-confirm ORDER   the bank confirms the pending SEPA refunds on the Stripe mock
 #   bin/demo.sh map SKU REF      save the product_sku mapping SKU -> Dolibarr product REF
 #   bin/demo.sh unmap SKU        delete that mapping again (to repeat the unmapped product scenario)
 #   bin/demo.sh dolibarr-stop | dolibarr-start
@@ -411,7 +414,7 @@ case "${1:-help}" in
         "$docker" run --rm -e GITHUB_TOKEN -v "$(host_path "$root/docker/evo"):/w" -w /w php:8.4-cli-alpine \
             php sources.php pin sources.lock
         ;;
-    order | pay | replay | status | map | unmap | tokens)
+    order | pay | replay | status | refund | refund-confirm | map | unmap | tokens)
         seed "$@"
         ;;
     dolibarr-stop)
@@ -432,7 +435,7 @@ case "${1:-help}" in
         compose "$@"
         ;;
     help | -h | --help)
-        sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
         echo "Unknown command $1; see bin/demo.sh help" >&2

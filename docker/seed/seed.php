@@ -13,6 +13,10 @@
  *   pay ORDER [METHOD]   the Checkout mock URL that pays what an order still owes (card|sepa_debit)
  *   replay ORDER         re-post the order's last Stripe webhook (same bytes, new signature)
  *   status ORDER         payment, ledger, deliveries, Dolibarr order
+ *   refund ORDER [AMOUNT|rest] [--twice]
+ *                        the admin refunds the order's card or SEPA payment on the order screen
+ *                        (--twice: the same form posted again, as a double click)
+ *   refund-confirm ORDER the bank confirms the order's pending SEPA refunds on the Checkout mock
  *   map SKU REF          save the product_sku mapping SKU -> the Dolibarr product with ref REF
  *   unmap SKU            delete that mapping (demo reset for the unmapped product scenario)
  *   tokens               the eMCP tokens of the admin and the shop manager
@@ -107,6 +111,12 @@ const MANAGER = ['username' => 'manager', 'email' => 'manager@example.test', 'na
 /** aFina permissions of the shop manager: view and manage, never refund or capture. */
 const MANAGER_EXTRA_PERMISSIONS = ['afina_view', 'afina_manage', 'emcp', 'exec_module', 'stask', 'scommerce_payment_record'];
 
+/** Money actions the shop manager never gets. */
+const MONEY_PERMISSIONS = ['afina_refund', 'afina_capture', 'scommerce_payment_refund', 'scommerce_payment_capture', 'scommerce_payment_cancel'];
+
+/** The Refund button of the order screen needs both: sCommerce shows it, aFina runs it. */
+const REFUND_PERMISSIONS = ['scommerce_payment_refund', 'afina_refund'];
+
 /**
  * The demo orders, placed through the storefront in this order (HOME-1001 ... once the database is fresh):
  * a card order, a gift card purchase, a promo order paid partly with that gift card, a SEPA order,
@@ -119,6 +129,16 @@ const SEED_ORDERS = [
         'rest' => 'card', 'items' => [['HOME-BLANKET', 1]]],
     'sepa' => ['customer' => 'jana', 'delivery' => 'courier', 'method' => 'sepa_debit', 'items' => [['HOME-CUSHION', 1]]],
     'guest' => ['customer' => 'peter', 'delivery' => 'pickup', 'method' => 'card', 'items' => [['HOME-MUG', 1]], 'expect' => 'unpaid'],
+    // Refunded by the admin on the order screen (seedRefunds): one mug, then the rest, then cancelled.
+    'refund' => ['customer' => 'jana', 'delivery' => 'courier', 'method' => 'card', 'items' => [['HOME-MUG', 2], ['HOME-CANDLE', 1]]],
+    // The towel refunded, the delivery kept: pending until the bank confirms on the Checkout mock.
+    'sepa_refund' => ['customer' => 'jana', 'delivery' => 'courier', 'method' => 'sepa_debit', 'items' => [['HOME-TOWEL-WHITE', 1]]],
+];
+
+/** What the admin refunds of the refund orders, in this order (amounts in EUR; `rest` is what is left). */
+const SEED_REFUNDS = [
+    'refund' => [['partial', '12.90', 'One mug came back broken'], ['full', 'rest', 'requested_by_customer']],
+    'sepa_refund' => [['partial', '24.00', 'Towel returned']],
 ];
 
 $action = $argv[1] ?? 'seed';
@@ -422,6 +442,24 @@ function checkoutMock(): string
     return rtrim((string) (getenv('STRIPE_CHECKOUT_URL') ?: 'http://stripe-checkout:8080'), '/');
 }
 
+/** The Checkout mock as the browser reaches it. */
+function checkoutMockPublic(): string
+{
+    return rtrim((string) (getenv('STRIPE_CHECKOUT_PUBLIC_URL') ?: 'http://localhost:8624'), '/');
+}
+
+/** The refunds of a Checkout Session's PaymentIntent, read from the Refunds API like aFinaStripe's findRefund(). */
+function mockRefunds(string $session): array
+{
+    $intent = (string) (http('GET', checkoutMock() . "/sessions/$session")['json']['payment_intent'] ?? '');
+    if ($intent === '') {
+        return [];
+    }
+    $r = http('GET', checkoutMock() . '/v1/refunds?' . http_build_query(['payment_intent' => $intent, 'limit' => 100]),
+        ['Authorization: Bearer ' . secretFile('STRIPE_SECRET_KEY_FILE')]);
+    return $r['status'] === 200 ? (array) ($r['json']['data'] ?? []) : fail("Refunds API of the Checkout mock: HTTP {$r['status']} {$r['body']}");
+}
+
 /**
  * What the customer does on the Checkout mock's pay page: pay (card, or SEPA submitted), then SEPA
  * settles. Returns the URL Checkout sends the customer back to.
@@ -496,6 +534,76 @@ final class Shopper
         $account = $this->get('/account/');
         str_contains($account['body'], 'Signed in as') || fail("$login could not sign in (login HTTP {$r['status']}: "
             . substr(strip_tags($r['body']), 0, 200) . ')');
+    }
+}
+
+/** A browser in the EVO manager, signed in as one manager user: the order screen of Commerce and its buttons. */
+final class ManagerSession
+{
+    private string $jar;
+    private string $base;
+    private string $token;
+
+    public function __construct(public readonly string $username, string $password)
+    {
+        $this->jar = tempnam(sys_get_temp_dir(), 'mgr');
+        $this->base = 'http://' . (getenv('EVO_WEB_HOST') ?: 'evo');
+        http('GET', "$this->base/manager/", [], null, 30, $this->jar);
+        http('POST', "$this->base/manager/?a=0", [...$this->origin(), 'Content-Type: application/x-www-form-urlencoded'],
+            http_build_query(['username' => $username, 'password' => $password, 'ajax' => 1, 'rememberme' => 0]), 30, $this->jar);
+        $page = http('GET', "$this->base/manager/", [], null, 30, $this->jar);
+        preg_match('~name="csrf-token" content="([^"]+)"~', $page['body'], $m)
+            || fail("$username could not sign in to the EVO manager (HTTP {$page['status']})");
+        $this->token = html_entity_decode($m[1]);
+    }
+
+    /**
+     * The payments ledger of the order screen: per row its columns and, if this user is offered it,
+     * the refund form (nonce and the refundable amount it is prefilled with).
+     *
+     * @return list<array{id: int, kind: string, status: string, amount: string, provider: string, refund: ?string, refundable: ?string}>
+     */
+    public function payments(int $orderId): array
+    {
+        $page = http('GET', $this->module() . "&get=order&i=$orderId", [], null, 30, $this->jar);
+        str_contains($page['body'], 'data-order-payments') || fail("the order screen of order #$orderId did not open for $this->username (HTTP {$page['status']})");
+        preg_match_all('~<tr data-payment="(\d+)"[^>]*>(.*?)</tr>~s', $page['body'], $rows, PREG_SET_ORDER);
+        return array_map(static function (array $row): array {
+            preg_match_all('~<td[^>]*>(.*?)</td>~s', $row[2], $cells);
+            $cell = static fn (int $n) => trim(preg_replace('~\s+~', ' ', strip_tags($cells[1][$n] ?? '')));
+            preg_match('~data-payment-form="refund">.*?data-payment-amount value="([0-9.]*)".*?data-payment-action="refund" data-nonce="([0-9a-f]+)"~s', $row[2], $form);
+            return ['id' => (int) $row[1], 'kind' => $cell(1), 'status' => $cell(2), 'amount' => $cell(3), 'provider' => $cell(4),
+                'refund' => $form[2] ?? null, 'refundable' => $form[1] ?? null];
+        }, $rows);
+    }
+
+    /** What the Refund button posts (sCommerce orderPaymentAction): the answer's success, state and message. */
+    public function refund(int $orderId, int $paymentId, string $nonce, string $amount, string $reason): array
+    {
+        $r = http('POST', $this->module() . '&get=orderPaymentAction', [...$this->origin(), 'Accept: application/json', 'X-Requested-With: XMLHttpRequest',
+            'Content-Type: application/x-www-form-urlencoded'], http_build_query(['_token' => $this->token, 'action' => 'refund',
+            'order' => $orderId, 'payment' => $paymentId, 'nonce' => $nonce, 'amount' => $amount, 'reason' => $reason]), 60, $this->jar);
+        return ['http' => $r['status']] + (is_array($r['json']) ? $r['json'] : ['success' => false, 'message' => substr(strip_tags($r['body']), 0, 300)]);
+    }
+
+    /** Saves the order screen with a new status, the other fields as they are (sCommerce orderSave). */
+    public function setStatus(int $orderId, int $status): void
+    {
+        $r = http('POST', $this->module() . "&get=orderSave&i=$orderId", [...$this->origin(), 'Content-Type: application/x-www-form-urlencoded'],
+            http_build_query(['_token' => $this->token, 'status' => $status, 'back' => "&get=order&i=$orderId"]), 60, $this->jar);
+        in_array($r['status'], [200, 302, 303], true) || fail("saving order #$orderId as $this->username: HTTP {$r['status']}");
+    }
+
+    /** The manager refuses a POST whose Origin and Referer are not the site's published address. */
+    private function origin(): array
+    {
+        return ['Origin: ' . publicUrl(), 'Referer: ' . publicUrl() . '/manager/'];
+    }
+
+    /** The Commerce module; a module's id is the md5 of its (English) name. */
+    private function module(): string
+    {
+        return "$this->base/manager/index.php?a=112&_token=" . rawurlencode($this->token) . '&id=' . md5('Commerce');
     }
 }
 
@@ -757,6 +865,7 @@ function stepShop(): void
 
     $jana = webUser(CUSTOMERS['jana'], secretFile('JANA_PASSWORD_FILE'));
     [$role, $manager] = shopManager();
+    $administrator = adminRefunds();
     state(['evo' => ['products' => $products, 'customers' => ['jana' => $jana, 'peter' => 0], 'manager' => ['id' => $manager, 'role' => $role]]]);
     foreach ($products as $sku => $p) {
         say(sprintf('sCommerce: %-12s #%-2d %-26s %6s EUR  %s', $sku, $p['id'], CATALOGUE[$sku]['title'], CATALOGUE[$sku]['price'], $p['url']));
@@ -764,7 +873,9 @@ function stepShop(): void
     say('sCommerce: towel colours HOME-TOWEL-SAGE/SAND/WHITE (cart options 1-3); photos in sGallery; meta in sSeo');
     say('sCommerce: delivery methods courier (' . DELIVERIES['courier']['cost'] . ' EUR) and pickup (free)');
     say('EVO: customer ' . CUSTOMERS['jana']['email'] . " (#$jana, trusted test customer); guest " . CUSTOMERS['peter']['email']);
-    say('EVO: manager user ' . MANAGER['username'] . " (#$manager), role " . MANAGER['role'] . " (#$role) with " . implode(', ', MANAGER_EXTRA_PERMISSIONS));
+    say('EVO: manager user ' . MANAGER['username'] . " (#$manager), role " . MANAGER['role'] . " (#$role) with " . implode(', ', MANAGER_EXTRA_PERMISSIONS)
+        . '; without ' . implode(', ', MONEY_PERMISSIONS));
+    say("EVO: role Administrator (#$administrator) may refund on the order screen: " . implode(', ', REFUND_PERMISSIONS));
 }
 
 /** Pivot fields of s_product_category, whose columns differ between sCommerce versions. */
@@ -839,16 +950,35 @@ function shopManager(): array
     $publisher = (int) (db()->table('user_roles')->where('name', 'Publisher')->value('id') ?? 3);
     $permissions = array_unique(array_merge(
         db()->table('role_permissions')->where('role_id', $publisher)->pluck('permission')->all(), MANAGER_EXTRA_PERMISSIONS));
-    $permissions = array_values(array_diff($permissions, ['afina_refund', 'afina_capture']));
+    $permissions = array_values(array_diff($permissions, MONEY_PERMISSIONS));
     foreach ($permissions as $permission) {
         db()->table('role_permissions')->updateOrInsert(['role_id' => $role, 'permission' => $permission], ['updated_at' => now()]);
     }
-    db()->table('role_permissions')->where('role_id', $role)->whereIn('permission', ['afina_refund', 'afina_capture'])->delete();
+    db()->table('role_permissions')->where('role_id', $role)->whereIn('permission', MONEY_PERMISSIONS)->delete();
 
     $user = webUser(['email' => MANAGER['email'], 'first_name' => 'Mira', 'last_name' => 'Manager', 'phone' => '', 'city' => '',
         'street' => '', 'zip' => ''], secretFile('MANAGER_PASSWORD_FILE'), MANAGER['username']);
     db()->table('user_attributes')->where('internalKey', $user)->update(['role' => $role, 'fullname' => MANAGER['name']]);
     return [(int) $role, $user];
+}
+
+/** aFina never gives `afina_refund` to a role by itself (a money action is an explicit grant); the stand grants it to the Administrator. */
+function adminRefunds(): int
+{
+    $role = (int) (db()->table('user_roles')->where('name', 'Administrator')->value('id') ?? 1);
+    foreach (REFUND_PERMISSIONS as $permission) {
+        db()->table('role_permissions')->updateOrInsert(['role_id' => $role, 'permission' => $permission], ['updated_at' => now()]);
+    }
+    return $role;
+}
+
+/** The refund permissions per role, for verify: the Administrator holds both, the Shop manager none. */
+function stepPermissions(): void
+{
+    $roles = ['admin' => (int) (db()->table('user_roles')->where('name', 'Administrator')->value('id') ?? 1),
+        'manager' => (int) db()->table('user_roles')->where('name', MANAGER['role'])->value('id')];
+    echo json_encode(array_map(static fn (int $role) => db()->table('role_permissions')->where('role_id', $role)
+        ->whereIn('permission', MONEY_PERMISSIONS)->orderBy('permission')->pluck('permission')->all(), $roles)) . PHP_EOL;
 }
 
 /** @return array{shipping: bool, inventory: bool} what sCommerce decides for a line of this product */
@@ -1021,14 +1151,25 @@ function stepInspect(string $ref): void
         'payment_status' => (int) $order->payment_status,
         'cancelled_refunded' => $cancelled,
         'captured' => money($summary->capturedMinor / 100),
+        'refunded' => money($summary->refundedMinor / 100),
         'outstanding' => money($cancelled ? 0 : $summary->outstandingMinor() / 100),
         'ledger' => $db->table('s_order_payments')->where('order_id', $order->id)->orderBy('id')->get()
             ->map(static fn($p) => "{$p->provider} {$p->status} " . money($p->amount))->all(),
+        'ledger_refunds' => $db->table('s_order_payments')->where('order_id', $order->id)->where('kind', 'refund')->orderBy('id')->get()
+            ->map(static fn($p) => ['provider' => $p->provider, 'status' => $p->status, 'amount' => money($p->amount), 'reference' => $p->provider_ref])->all(),
     ];
     $payments = $db->table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $order->id)->orderBy('id')->get();
     $out['afina'] = $payments->map(static fn($p) => ['uuid' => $p->uuid, 'status' => $p->status, 'stage' => $p->status === 'pending' ? ($p->pending_stage ?? null) : null,
         'method' => $p->method_code ?? '',
         'remote' => $p->remote_payment_id, 'amount' => money(($p->amount_minor ?? 0) / 100), 'environment' => $p->environment])->all();
+    // aFina's refunds of these payments (the order screen's Refund button), with the provider's refund id.
+    $out['refunds'] = $db->getSchemaBuilder()->hasTable('afina_refunds')
+        ? $db->table('afina_refunds as r')->join('afina_payments as p', 'p.id', '=', 'r.payment_id')
+            ->whereIn('p.uuid', $payments->pluck('uuid')->all() ?: [''])->orderBy('r.id')
+            ->get(['r.uuid', 'r.status', 'r.amount_minor', 'r.provider_refund_id', 'p.remote_payment_id'])
+            ->map(static fn ($r) => ['uuid' => $r->uuid, 'status' => $r->status, 'amount' => money($r->amount_minor / 100),
+                'provider_refund_id' => $r->provider_refund_id, 'session' => $r->remote_payment_id])->all()
+        : [];
     $captured = $db->table('afina_events')->where('event_type', 'PaymentCaptured')
         ->whereIn('source_entity_id', $payments->pluck('uuid')->all() ?: [''])->pluck('event_id')->all();
     $out['captured_events'] = $captured;
@@ -1179,7 +1320,12 @@ function report(array $i): bool
     foreach ($i['afina'] as $p) {
         say("  aFina      payment {$p['uuid']} {$p['method']} {$p['status']}" . ($p['stage'] ? " ({$p['stage']})" : '') . " {$p['amount']} EUR");
     }
-    say('  ledger     ' . ($i['ledger'] ? implode('; ', $i['ledger']) : 'no payments') . "; captured {$i['captured']}, outstanding {$i['outstanding']} EUR");
+    foreach ($i['refunds'] ?? [] as $r) {
+        say("  refund     {$r['amount']} EUR {$r['status']} (aFina), Stripe refund " . ($r['provider_refund_id'] ?? '-')
+            . ($r['status'] === 'pending' ? '; the bank confirms it on ' . checkoutMockPublic() . "/pay/{$r['session']}" : ''));
+    }
+    say('  ledger     ' . ($i['ledger'] ? implode('; ', $i['ledger']) : 'no payments') . "; captured {$i['captured']}"
+        . ((float) ($i['refunded'] ?? 0) > 0 ? ", refunded {$i['refunded']}" : '') . ", outstanding {$i['outstanding']} EUR");
     if ($i['giftcards'] > 0) {
         say("  aVoucher   {$i['giftcards']} gift card(s) issued");
     }
@@ -1365,6 +1511,154 @@ function paymentKeys(string $html): array
     return $keys;
 }
 
+/** The admin's browser in the EVO manager (one per run). */
+function admin(): ManagerSession
+{
+    static $admin = null;
+    return $admin ??= new ManagerSession('admin', secretFile('EVO_ADMIN_PASSWORD_FILE'));
+}
+
+/**
+ * The admin refunds a refund order on its order screen, step by step as SEED_REFUNDS lists, each step
+ * once (state). The first form is posted twice, as a double click or a browser retry sends it. A SEPA
+ * refund is then confirmed by the bank on the Checkout mock; the card order is cancelled at the end.
+ */
+function seedRefunds(string $key): void
+{
+    $order = state()['orders'][$key];
+    foreach (SEED_REFUNDS[$key] as $n => [$step, $amount, $reason]) {
+        if (!empty(state()['orders'][$key]['refunds'][$step])) {
+            continue;
+        }
+        $answer = managerRefund($order, $amount, $reason, $n === 0);
+        if ($answer['state'] === 'pending') {
+            bankConfirmsRefunds($order['number']);
+        }
+        state(['orders' => [$key => ['refunds' => [$step => true]]]]);
+    }
+    if ($key === 'refund' && empty(state()['orders'][$key]['cancelled'])) {
+        admin()->setStatus((int) $order['id'], 9); // sOrder::ORDER_STATUS_CANCELED
+        say("  manager: admin sets {$order['number']} to Canceled");
+        waitFor(static function () use ($order) {
+            deliverNow();
+            return array_filter(inspect($order['number'])['cancellation'], static fn ($c) => $c['outcome'] === 'cancelled') ?: null;
+        }, 90) ?? fail("aDolibarr did not cancel the Dolibarr order of {$order['number']}");
+        state(['orders' => [$key => ['cancelled' => true]]]);
+    }
+}
+
+/** One Refund on the order screen as the admin, on the order's card or SEPA row; `rest` refunds what is left. Returns the answer. */
+function managerRefund(array $order, string $amount, string $reason, bool $twice): array
+{
+    $rows = array_values(array_filter(admin()->payments((int) $order['id']), static fn ($r) => $r['refund'] !== null && str_starts_with($r['provider'], 'stripe')));
+    $row = $rows[0] ?? fail("the order screen of {$order['number']} offers the admin no Refund on a Stripe row");
+    $amount = $amount === 'rest' ? (string) $row['refundable'] : $amount;
+    $before = count(inspect($order['number'])['refunds']);
+    $first = admin()->refund((int) $order['id'], $row['id'], $row['refund'], $amount, $reason);
+    say("  manager: admin refunds $amount EUR of the {$row['provider']} row ({$row['amount']}) -> HTTP {$first['http']} "
+        . ($first['state'] ?? '-') . ': ' . ($first['message'] ?? ''));
+    ($first['success'] ?? false) || fail('the refund was refused');
+    $refunds = inspect($order['number'])['refunds'];
+    $refund = end($refunds) ?: fail('aFina recorded no refund');
+    sayHooks(refundHooks($refund['session'], (string) $refund['provider_refund_id'], 2));
+    if ($twice) {
+        $again = admin()->refund((int) $order['id'], $row['id'], $row['refund'], $amount, $reason);
+        $count = count(inspect($order['number'])['refunds']) - $before;
+        $atMock = count(mockRefunds($refund['session'])) - $before;
+        say("  manager: the same form posted again (double click) -> HTTP {$again['http']} " . ($again['state'] ?? '-')
+            . "; refunds of this form: $count at aFina, $atMock at the Stripe mock");
+        (($again['state'] ?? '') === $first['state'] && $count === 1 && $atMock === 1) || fail('the second post of the same form refunded again');
+    }
+    return $first;
+}
+
+/** The webhooks the Checkout mock posted for one refund, once it has posted at least $count (they go out after its answer). */
+function refundHooks(string $session, string $refundId, int $count): array
+{
+    return waitFor(static function () use ($session, $refundId, $count) {
+        foreach ((array) (http('GET', checkoutMock() . "/sessions/$session")['json']['refunds'] ?? []) as $refund) {
+            if ($refund['id'] === $refundId && count($refund['log']) >= $count) {
+                return $refund['log'];
+            }
+        }
+        return null;
+    }, 20, 1) ?? fail("the Checkout mock posted fewer than $count webhooks for refund $refundId");
+}
+
+function sayHooks(array $log): void
+{
+    foreach ($log as $hook) {
+        say("  Stripe mock: signed {$hook['event']} -> aFina webhook HTTP {$hook['status']}");
+        $hook['status'] === 200 || fail('the aFina webhook refused the event: ' . ($hook['response'] ?? ''));
+    }
+}
+
+/** The bank confirms the order's pending SEPA refunds on the Checkout mock; waits until they are in the ledger. */
+function bankConfirmsRefunds(string $number): void
+{
+    foreach (array_filter(inspect($number)['refunds'], static fn ($r) => $r['status'] === 'pending') as $r) {
+        say("  Stripe mock: refund {$r['provider_refund_id']} pending; the bank confirms it on " . checkoutMockPublic() . "/pay/{$r['session']}");
+        http('POST', checkoutMock() . "/pay/{$r['session']}", ['Content-Type: application/x-www-form-urlencoded'],
+            http_build_query(['action' => 'refund_confirm', 'refund' => $r['provider_refund_id']]));
+        sayHooks(array_slice(refundHooks($r['session'], (string) $r['provider_refund_id'], 3), 2));
+    }
+    waitFor(static function () use ($number) {
+        deliverNow();
+        $i = inspect($number);
+        return !array_filter($i['refunds'], static fn ($r) => $r['status'] !== 'confirmed')
+            && count($i['ledger_refunds']) >= count($i['refunds']) ? $i : null;
+    }, 90) ?? fail("the refunds of $number did not reach the sCommerce ledger: " . json_encode(inspect($number)['refunds']));
+}
+
+/**
+ * The refund orders: aFina, the Checkout mock's Refunds API and the sCommerce ledger list the same
+ * refunds, one per form; the money permissions of both roles, in the database and on the order screen.
+ */
+function verifyRefunds(): bool
+{
+    $ok = true;
+    $line = static function (bool $good, string $what) use (&$ok): void {
+        say(($good ? '  ok    ' : '  FAIL  ') . $what);
+        $ok = $good && $ok;
+    };
+    say('== Refunds');
+    foreach (SEED_REFUNDS as $key => $steps) {
+        $o = state()['orders'][$key] ?? null;
+        if ($o === null) {
+            $line(false, "no $key order yet: run the seed");
+            continue;
+        }
+        $i = inspect($o['number']);
+        $mock = [];
+        foreach (array_unique(array_column($i['refunds'], 'session')) as $session) {
+            foreach (mockRefunds($session) as $refund) {
+                $mock[$refund['id']] = $refund;
+            }
+        }
+        $ledger = array_column($i['ledger_refunds'], null, 'reference');
+        foreach ($i['refunds'] as $r) {
+            $remote = $mock[$r['provider_refund_id']] ?? null;
+            $row = $ledger[$r['provider_refund_id']] ?? null;
+            $line($r['status'] === 'confirmed' && ($remote['status'] ?? '') === 'succeeded' && ($remote['amount'] ?? 0) === minor($r['amount'])
+                && $row !== null && $row['amount'] === $r['amount'] && $row['status'] === 'refunded',
+                "{$o['number']}: refund {$r['amount']} EUR {$r['provider_refund_id']}: aFina {$r['status']}, Refunds API of the Stripe mock "
+                . ($remote['status'] ?? 'missing') . ', sCommerce ledger ' . ($row ? "{$row['provider']} {$row['status']} {$row['amount']}" : 'missing'));
+        }
+        $line(count($i['refunds']) === count($steps) && count($mock) === count($steps),
+            "{$o['number']}: " . count($steps) . ' refund form(s), ' . count($i['refunds']) . ' aFina refund(s), ' . count($mock)
+            . ' at the Stripe mock (the double-posted form counted once)');
+    }
+    $roles = stepJson('permissions');
+    $line(array_diff(REFUND_PERMISSIONS, $roles['admin'] ?? []) === [] && ($roles['manager'] ?? null) === [],
+        'roles: Administrator ' . implode(', ', $roles['admin'] ?? []) . '; Shop manager ' . (implode(', ', $roles['manager'] ?? []) ?: 'no money permission'));
+    $card = (int) (state()['orders']['card']['id'] ?? 0);
+    $offered = static fn (ManagerSession $user) => count(array_filter($user->payments($card), static fn ($r) => $r['refund'] !== null));
+    $manager = new ManagerSession(MANAGER['username'], secretFile('MANAGER_PASSWORD_FILE'));
+    $line($offered(admin()) === 1 && $offered($manager) === 0, 'order screen of ' . (state()['orders']['card']['number'] ?? '?')
+        . ': Refund offered to admin on ' . $offered(admin()) . ' row, to the Shop manager on ' . $offered($manager));
+    return $ok;
+}
+
 function nextKey(): string
 {
     $n = (int) (state()['next_order'] ?? 1);
@@ -1531,6 +1825,7 @@ if ($action === 'step') {
         'map' => stepMap($args[0], $args[1]),
         'unmap' => stepUnmap($args[0]),
         'classes' => stepClasses(),
+        'permissions' => stepPermissions(),
         'nosc-pay' => stepNoscPay(),
         'nosc-inspect' => stepNoscInspect(),
         default => fail('unknown step ' . ($argv[2] ?? '')),
@@ -1566,6 +1861,9 @@ switch ($action) {
                 say("-- Demo order: $key");
                 $number = storefrontOrder($spec, true, $key);
             }
+            if (isset(SEED_REFUNDS[$key])) {
+                seedRefunds($key);
+            }
             $i = inspect($number);
             $exported = report($i);
             $ok = (($spec['expect'] ?? 'paid') === 'unpaid' ? (float) $i['captured'] === 0.0 : $exported) && $ok;
@@ -1586,6 +1884,8 @@ switch ($action) {
             $ok = match ($expect) { 'unpaid' => (float) $i['captured'] === 0.0, 'open', 'settled' => true, default => $exported } && $ok;
             say();
         }
+        $ok = verifyRefunds() && $ok;
+        say();
         $codes = mailedCodes(CUSTOMERS['jana']['email']);
         say('Mailpit: ' . count($codes) . ' gift card code(s) mailed to ' . CUSTOMERS['jana']['email']
             . ($codes ? ' (' . implode(', ', array_unique($codes)) . ')' : ''));
@@ -1666,6 +1966,26 @@ switch ($action) {
         report(settle($ref, 30) ?? inspect($ref));
         exit(0);
 
+    case 'refund':
+        // The admin presses Refund on the order's card or SEPA row, as on the order screen.
+        $ref = $argv[2] ?? fail('usage: refund ORDER [AMOUNT|rest] [--twice]');
+        $i = inspect($ref) ?? fail("unknown order $ref");
+        $options = array_slice($argv, 3);
+        $answer = managerRefund(['id' => $i['id'], 'number' => $i['number']], (string) (array_values(array_diff($options, ['--twice']))[0] ?? 'rest'),
+            'requested_by_customer', in_array('--twice', $options, true));
+        deliverNow();
+        report(inspect($ref));
+        if ($answer['state'] === 'pending') {
+            say("The bank confirms a SEPA refund later: bin/demo.sh refund-confirm {$i['number']}, or the button on the Checkout mock.");
+        }
+        exit(0);
+
+    case 'refund-confirm':
+        $ref = $argv[2] ?? fail('usage: refund-confirm ORDER');
+        bankConfirmsRefunds((inspect($ref) ?? fail("unknown order $ref"))['number']);
+        report(inspect($ref));
+        exit(0);
+
     case 'status':
         $ref = $argv[2] ?? fail('usage: status ORDER');
         report(inspect($ref) ?? fail("unknown order $ref; known: " . implode(', ', array_keys(state()['refs'] ?? []))));
@@ -1716,4 +2036,4 @@ switch ($action) {
         exit(0);
 }
 
-fail('usage: seed.php seed|verify|e2e|order|pay|replay|status|map|unmap|tokens|seed-nosc|verify-nosc');
+fail('usage: seed.php seed|verify|e2e|order|pay|replay|status|refund|refund-confirm|map|unmap|tokens|seed-nosc|verify-nosc');
