@@ -277,7 +277,8 @@ function refunds(string $path, string $method): void
 /**
  * Refunds (part of) a paid session's PaymentIntent. The idempotency record and the refund are written
  * under one lock, so a request repeated with the same key, also concurrently, gets the first answer and
- * no second refund. The webhooks go out after the answer, as at Stripe.
+ * no second refund. The webhooks go out after the answer, as at Stripe; the refund's hooks lock is taken
+ * before the refund is visible, so the bank cannot confirm it while they are on their way.
  */
 function createRefund(string $body, string $key): void
 {
@@ -291,7 +292,8 @@ function createRefund(string $body, string $key): void
             stripeError(400, null, "Keys for idempotent requests can only be used with the same parameters they were first used with. Try using a key other than '$key' if you meant to execute a different request.",
                 null, 'idempotency_error');
         }
-        reply(200, publicRefund(loadRefund($first['refund']) ?? notFound()), ['Idempotent-Replayed: true', "Idempotency-Key: $key"]);
+        // Stripe replays the first response as it was, not the refund as it is now.
+        reply(200, $first['response'], ['Idempotent-Replayed: true', "Idempotency-Key: $key"]);
         return;
     }
 
@@ -329,14 +331,16 @@ function createRefund(string $body, string $key): void
         '_log' => [],
         '_pending' => [],
     ];
+    $hooks = hooksLock($refund['id']);
     saveRefund($refund);
     if ($idempotency !== null) {
-        file_put_contents($idempotency, json_encode(['request' => hash('sha256', $body), 'refund' => $refund['id']]));
+        file_put_contents($idempotency, json_encode(['request' => hash('sha256', $body), 'refund' => $refund['id'], 'response' => publicRefund($refund)]));
     }
     flock($lock, LOCK_UN);
 
     reply(200, publicRefund($refund), $key !== '' ? ["Idempotency-Key: $key"] : []);
     deliverRefund($refund['id'], ['refund.created', 'charge.refunded']);
+    flock($hooks, LOCK_UN);
 }
 
 /** @param array<string, mixed> $query payment_intent, limit (1-100, default 10), starting_after */
@@ -356,10 +360,12 @@ function listRefunds(array $query): void
 /** Buttons of the pay page and the home page: the bank confirms a pending SEPA refund, or its webhooks go out again. */
 function refundAction(array $session, string $action, string $id): void
 {
-    $refund = loadRefund($id);
-    if ($refund === null || $refund['_session'] !== $session['id']) {
+    if ((loadRefund($id)['_session'] ?? null) !== $session['id']) {
         notFound();
     }
+    // Waits for webhooks of this refund still on their way (the first ones go out after the API answer).
+    $hooks = hooksLock($id); // held until the script ends
+    $refund = loadRefund($id);
     if ($action === 'refund_resend' && $refund['_pending'] !== []) {
         page($session, resendRefund($id));
         return;
@@ -493,6 +499,19 @@ function updateRefund(string $id, callable $change): void
     flock($lock, LOCK_EX);
     saveRefund($change(loadRefund($id)));
     flock($lock, LOCK_UN);
+}
+
+/**
+ * One refund's webhooks go out one delivery at a time, in order: the first ones after the API answer,
+ * then a confirmation or a resend.
+ *
+ * @return resource
+ */
+function hooksLock(string $id)
+{
+    $lock = fopen(STORE . "/$id.lock", 'c');
+    flock($lock, LOCK_EX);
+    return $lock;
 }
 
 /** @param resource $lock */

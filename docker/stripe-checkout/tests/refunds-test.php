@@ -107,6 +107,9 @@ $updates = array_values(array_filter(hooks(), static fn ($h) => $h['type'] === '
 check(count($updates) === 2 && $updates[0]['id'] === $updates[1]['id'] && $updates[1]['data']['object']['status'] === 'succeeded'
     && !str_contains($body, 'resend-refund-') && !str_contains($body, 'confirm-refund-'), 'the resend carries the same refund.updated (succeeded); nothing is left to press');
 check((stored('cs_sepa')['log'] ?? []) === [], 'none of it went into the session log');
+[$status, $replay, $headers] = api('POST', '/v1/refunds', ['payment_intent' => 'pi_sepa', 'amount' => 2000, 'metadata' => $meta], 'k7');
+check($status === 200 && $replay === $sepa && $replay['status'] === 'pending' && ($headers['idempotent-replayed'] ?? '') === 'true',
+    'a retry with the first key after the confirmation replays the first answer (pending), as Stripe does');
 
 echo "SEPA refund whose refund.created was not taken:\n";
 forgetHooks();
@@ -124,5 +127,22 @@ request('POST', '/pay/cs_sepa2', ['action' => 'refund_resend', 'refund' => $late
 request('POST', '/pay/cs_sepa2', ['action' => 'refund_confirm', 'refund' => $late['id']]);
 check(array_column(hooks(), 'type') === ['refund.created', 'refund.created', 'charge.refunded', 'refund.updated'],
     'the resend posts both in order, then the confirmation: ' . implode(', ', array_column(hooks(), 'type')));
+
+echo "SEPA refund confirmed while its first webhooks are on their way:
+";
+if (PHP_OS_FAMILY === 'Windows') {
+    echo "  skip  php -S has no PHP_CLI_SERVER_WORKERS on Windows, so the two requests cannot overlap
+";
+} else {
+    forgetHooks();
+    session('cs_sepa3', true, ['status' => 'complete', 'payment_status' => 'paid', 'payment_intent' => 'pi_sepa3', 'webhook_ok' => true, 'log' => []]);
+    aFinaAnswers(200, 0.8);
+    [, $quick] = api('POST', '/v1/refunds', ['payment_intent' => 'pi_sepa3', 'amount' => 300, 'metadata' => $meta], 'k9');
+    request('POST', '/pay/cs_sepa3', ['action' => 'refund_confirm', 'refund' => $quick['id']]);
+    $hooks = hooksUntil(3);
+    check(array_column($hooks, 'type') === ['refund.created', 'charge.refunded', 'refund.updated'] && $hooks[0]['data']['object']['status'] === 'pending',
+        'the confirmation waits for refund.created (pending) and charge.refunded: ' . implode(', ', array_column($hooks, 'type')));
+    aFinaAnswers(200);
+}
 
 finish();

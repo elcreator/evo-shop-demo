@@ -11,10 +11,12 @@ mkdir("$work/store", 0777, true);
 mkdir("$work/stub", 0777, true);
 $stubPort = freePort();
 $mockPort = freePort();
+// Several workers, as in the image, so requests overlap (php -S supports them on Linux and macOS only).
+$workers = PHP_OS_FAMILY === 'Windows' ? [] : ['PHP_CLI_SERVER_WORKERS' => '4'];
 $servers = [
-    serve($stubPort, __DIR__ . '/stub.php', ['STUB_DIR' => "$work/stub"]),
+    serve($stubPort, __DIR__ . '/stub.php', ['STUB_DIR' => "$work/stub"] + $workers),
     serve($mockPort, dirname(__DIR__) . '/server.php', ['STORE_DIR' => "$work/store", 'STRIPE_MOCK_URL' => "http://127.0.0.1:$stubPort",
-        'WEBHOOK_BASE' => "http://127.0.0.1:$stubPort", 'PUBLIC_URL' => "http://127.0.0.1:$mockPort"]),
+        'WEBHOOK_BASE' => "http://127.0.0.1:$stubPort", 'PUBLIC_URL' => "http://127.0.0.1:$mockPort"] + $workers),
 ];
 register_shutdown_function(static function () use ($servers, $work): void {
     foreach ($servers as $process) {
