@@ -2,6 +2,27 @@
 
 This is a feature map of the packages the evo-shop-demo stand runs. Each section covers what the package's `main` branch does today, then says where the stand shows it. Scenario links point to the step-by-step walks in [scenarios](scenarios/).
 
+## Packages and what they do here
+
+| Package | Used for |
+|---|---|
+| [Evolution CMS](https://github.com/evolution-cms/evolution) 3.5 on PHP 8.4, MariaDB | the site and its manager |
+| [sCommerce](https://packagist.org/packages/seiger/scommerce) (Packagist) | catalogue, towel colours as cart options, cart, checkout, delivery methods, orders, the payments ledger, order references `HOME-1001...` |
+| sGallery | product photos |
+| sSeo | page titles, descriptions and canonical URLs (product meta included) |
+| aLatteX | every storefront template is a Latte file (`docker/storefront/views/`), EVO tags included |
+| aSocialAuth | customer sign-in with a password; the Google button sends the browser to Google's authorization endpoint with a placeholder client id, where Google refuses the unknown client (no OAuth app on a local stand) |
+| aFina | integration kernel: connections, mappings, payments, the event outbox and deliveries; offers the Stripe methods to sCommerce; the **aFina** manager module (Modules > aFina) |
+| aFinaStripe | Stripe Checkout provider for aFina: card and SEPA Direct Debit (asynchronous), against the local Checkout mock |
+| aVoucher | gift cards (`GIFT-25`, `GIFT-50`): codes mailed after payment, redeemed at checkout as a payment, partial use; promo code `HOME10` |
+| aDolibarr | exports fully paid orders to Dolibarr as validated sales orders (lines, VAT, shipping, discount, gift card liability, payment type), cancels them when the shop order is cancelled and refunded, and checks mapping values with Dolibarr before they are saved |
+| eMCP | MCP endpoint `/mcp/content` for AI agents, with the tools of aFina, aDolibarr, aVoucher, aIMage, aMount and aDataForSeo |
+| aIMage | AI image jobs, against a **local mock** gateway (no ai.artur.work account on a local stand) |
+| aDataForSeo | SEO research in DataForSEO's **demo mode** (invented answers, nothing leaves the stand) |
+| aMount | copies product photos to S3 (S3Mock) |
+| aEvoAST | code index of the site for agents (`php artisan ast:parse` and `ast:merge`, no embeddings on the stand; `ast:search` in the terminal) |
+| [Dolibarr](https://www.dolibarr.org/) 20, MariaDB | the ERP |
+
 ## aFina
 
 The integration kernel and payment layer that the other shop packages plug into.
@@ -226,3 +247,49 @@ flowchart LR
     im -- "image jobs" --> aim
     am -- "copy product photos" --> s3
 ```
+
+## How a paid order travels
+
+```mermaid
+flowchart LR
+    subgraph shop["EVO shop :8621"]
+        sc["sCommerce<br/>checkout, order, ledger"]
+        av["aVoucher<br/>gift card, promo"]
+        af["aFina<br/>payments, outbox"]
+        st["aFinaStripe"]
+        ad["aDolibarr"]
+        wk["evo-worker<br/>afina:deliver"]
+    end
+    co["Checkout mock :8624<br/>(stripe-mock behind it)"]
+    doli["Dolibarr 20 :8622"]
+    mail["Mailpit :8625"]
+
+    sc -- "card / SEPA" --> af
+    sc -- "gift card" --> av
+    af --> st
+    st -- "Checkout Session" --> co
+    co -- "signed checkout.session.*<br/>webhook" --> af
+    av -- "capture (giftcard)" --> af
+    af -- "PaymentCaptured (outbox)" --> wk
+    wk -- "ledger row" --> sc
+    wk -- "gift card codes" --> av
+    av --> mail
+    wk -- "fully paid order" --> ad
+    ad -- "REST API" --> doli
+```
+
+1. The customer checks out. For card or SEPA, aFina opens a payment and aFinaStripe creates a
+   Checkout Session with return URLs to the storefront; the browser goes to the Checkout mock.
+2. The customer pays. The mock posts a signed `checkout.session.completed` (SEPA: then
+   `checkout.session.async_payment_succeeded`) to
+   `POST /afina/finance/webhooks/{connection public id}` and returns the customer to
+   `/thank-you/?order=<identifier>`.
+3. aFina records one capture and publishes one `PaymentCaptured` through its outbox. A gift card
+   payment is recorded the same way (internal source `giftcard`).
+4. The worker (`php artisan afina:deliver`) delivers the event: the sCommerce ledger row,
+   aVoucher's gift card codes (mailed to Mailpit) and, once the order is fully paid, aDolibarr's
+   sales order (`ref_ext` `evo:default:order:<id>`).
+
+Failures are retried with backoff and never produce a second order. While Dolibarr is down the
+export consumer pauses, for free however long the outage lasts, and resumes as soon as a probe
+gets an answer from Dolibarr: see the scenarios.
