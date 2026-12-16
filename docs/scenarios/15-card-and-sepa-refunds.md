@@ -166,7 +166,7 @@ The seed already walks this on two orders of its own, the last two it places:
    If aFina did not take a refund webhook, the page offers **Resend refund webhooks**. The bank
    cannot confirm a refund before the shop has its `refund.created`.
 
-7. **Read the refund over MCP.** `afina.payments` with `order=<id>` (MCP Inspector, server
+7. **Read the refund over MCP.** `afina.payment.list` with `order=<id>` (MCP Inspector, server
    `evo-shop-manager`) lists the payment with `refunded_minor: 2400`, a `refund` fact and the
    refund itself:
 

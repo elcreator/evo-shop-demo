@@ -116,7 +116,7 @@ provider.
    [avoucher:giftcards:payment-method] exists giftcard (id 3, active).
    ```
 
-   AI agents use the MCP tools `afina.scommerce.payment_methods` (read) and
+   AI agents use the MCP tools `afina.scommerce.payment_method.list` (read) and
    `afina.scommerce.payment_method.add` (write) for the same thing
    ([scenario 13](13-mcp-agents.md)).
 

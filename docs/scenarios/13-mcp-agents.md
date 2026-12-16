@@ -57,7 +57,7 @@ The seed wrote both into the Inspector's catalogue as the servers `evo-shop-admi
    ```
    == MCP Inspector (CLI mode of the same Inspector, servers from its catalogue)
      manager  78 tools
-              afina      afina.health afina.connections afina.deliveries afina.delivery.show afina.consumers afina.mappings afina.payments afina.operations afina.consumer.pause afina.consumer.resume afina.delivery.redeliver afina.mapping.save afina.operation.run afina.delivery.ignore afina.mapping.delete afina.scommerce.payment_methods afina.scommerce.payment_method.add
+              afina      afina.health afina.connection.list afina.delivery.list afina.delivery.get afina.consumer.list afina.mapping.list afina.payment.list afina.operation.list afina.consumer.pause afina.consumer.resume afina.delivery.retry afina.mapping.save afina.operation.run afina.delivery.ignore afina.mapping.delete afina.scommerce.payment_method.list afina.scommerce.payment_method.add
               adolibarr  adolibarr.status adolibarr.unmapped adolibarr.lookup adolibarr.order adolibarr.mapping.save adolibarr.export.retry
               avoucher   avoucher.giftcards avoucher.promos avoucher.promo.stats avoucher.giftcard.resend avoucher.promo.create avoucher.promo.disable avoucher.giftcard.void
      admin    78 tools
@@ -68,7 +68,7 @@ The seed wrote both into the Inspector's catalogue as the servers `evo-shop-admi
    7 `avoucher.*`, 14 `evo.*` (eMCP's content tools), 13 `amount.*`, 11 `aimage.*` and 10
    `adataforseo.*`. The tools carry
    MCP annotations, for example:
-   - read only: `afina.health`, `afina.payments`, `adolibarr.status`, `adolibarr.order`,
+   - read only: `afina.health`, `afina.payment.list`, `adolibarr.status`, `adolibarr.order`,
      `avoucher.giftcards`;
    - destructive: `afina.delivery.ignore`, `afina.mapping.delete`, `avoucher.giftcard.void`.
 
@@ -134,8 +134,8 @@ The seed wrote both into the Inspector's catalogue as the servers `evo-shop-admi
    Other useful read tools:
    - `adolibarr.unmapped`, the missing mappings with a hint for the agent
      ([scenario 4](04-unmapped-product.md));
-   - `afina.scommerce.payment_methods` ([scenario 6](06-payment-method-choice.md));
-   - `afina.payments --tool-arg order=<id>`;
+   - `afina.scommerce.payment_method.list` ([scenario 6](06-payment-method-choice.md));
+   - `afina.payment.list --tool-arg order=<id>`;
    - `avoucher.promo.stats`.
 
 5. **A write tool is refused for the manager token.** The manager token has `mcp:read mcp:call`
@@ -157,7 +157,7 @@ The seed wrote both into the Inspector's catalogue as the servers `evo-shop-admi
 6. **A ref instead of the id is refused, with the id suggested.** The `evo-shop-admin` token
    carries `mcp:write`, so its write calls really change the stand. A value that fails the check
    changes nothing, though. Save the vase's mapping with its Dolibarr ref (the connection id is in
-   `afina.connections`, and in the consumer names as `adolibarr/<uuid>/...`):
+   `afina.connection.list`, and in the consumer names as `adolibarr/<uuid>/...`):
 
    ```bash
    bin/demo.sh compose exec -T inspector mcp-inspector --cli --server evo-shop-admin --method tools/call --tool-name afina.mapping.save --tool-arg connection=<uuid> domain=product_sku key=HOME-VASE value=VASE-STONE "reason=Vase is VASE-STONE in Dolibarr"
