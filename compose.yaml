@@ -90,7 +90,7 @@ x-mariadb: &mariadb
 services:
   # ---- Stripe API stand-in. It sends no webhooks: the seed and the Checkout mock sign and post them.
   stripe-mock:
-    image: stripe/stripe-mock:latest
+    image: stripe/stripe-mock:v0.208.0
 
   # Local Stripe Checkout mock: API proxy to stripe-mock plus the hosted pay page (:8624).
   stripe-checkout:
